@@ -95,6 +95,10 @@ export async function PUT(
         copyString('gender', body.gender);
         copyString('employee_id', body.employee_id);
         copyString('additional_title', body.additional_title);
+        // An explicit empty rank clears it ("Not applicable" / no rank).
+        if (body.additional_title === '') forward.additional_title = '';
+        // Official rank id from GET /auth/join/ranks (`not_applicable` = no rank).
+        copyString('rank_id', body.rank_id);
         if (departmentId) forward.department_id = departmentId;
         if (body.patient_access !== undefined || body.can_access_patients !== undefined) {
             forward.patient_access = Boolean(body.patient_access ?? body.can_access_patients);
@@ -104,6 +108,15 @@ export async function PUT(
         }
         if (body.is_scheduler !== undefined || body.scheduler !== undefined || body.can_schedule !== undefined) {
             forward.is_scheduler = Boolean(body.is_scheduler ?? body.scheduler ?? body.can_schedule);
+        }
+        // The backend keys scheduler access on `can_manage_schedule`; `is_scheduler: false` is
+        // ignored, so Remove never stuck. Send `can_manage_schedule` alone. (Facility admins
+        // always read back `is_scheduler: true`, whatever this is set to.)
+        if (typeof body.can_manage_schedule === 'boolean' || forward.is_scheduler !== undefined) {
+            forward.can_manage_schedule = typeof body.can_manage_schedule === 'boolean'
+                ? body.can_manage_schedule
+                : forward.is_scheduler;
+            delete forward.is_scheduler;
         }
         if (body.account_expires_on) {
             forward.account_expires_on = String(body.account_expires_on).trim();
