@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { parseStaffWorkstations, staffRecordFrom, type StaffWorkstation } from '@/lib/staff-workstations';
+import { staffRecordFrom } from '@/lib/staff-workstations';
+import { DetailRow, DetailSection } from '@/components/staff/StaffDetailParts';
 
 /**
- * "Signup" card on staff detail: how the person joined and the details they gave
- * (GET /staff/{id}). The `signup` object only exists for people who used the
- * self-join form; everyone else still gets the job and workstation fields.
+ * "How they joined" section on staff detail: how the person joined and the details they gave
+ * (from GET /staff/{id}, loaded by the panel). The `signup` object only exists for people who
+ * used the self-join form. Rows with nothing to show are left out.
  */
 
 type SignupInfo = {
@@ -19,15 +19,12 @@ type SignupInfo = {
     departments: string[];
     jobCategory: string;
     jobType: string;
-    appointmentEnd: string;
-    workstations: StaffWorkstation[];
-    roomCubicle: string;
 };
 
 const SOURCE_LABELS: Record<string, string> = {
     admin_created: 'Added by an admin',
     directory: 'From a staff list upload',
-    self_join: 'Signed up themselves in the app',
+    self_join: 'Signed up in the app',
 };
 
 const OUTCOME_LABELS: Record<string, string> = {
@@ -54,8 +51,6 @@ function nameOf(v: unknown): string {
 function parseSignupInfo(raw: unknown): SignupInfo {
     const r = staffRecordFrom(raw);
     const signup = rec(r.signup) || {};
-    const workstations = parseStaffWorkstations(r);
-    const departments = (Array.isArray(r.departments) ? r.departments : []).map(nameOf).filter(Boolean);
     return {
         source: str(r.source),
         outcome: str(signup.outcome),
@@ -63,12 +58,9 @@ function parseSignupInfo(raw: unknown): SignupInfo {
         completedAt: str(signup.completed_at),
         emailVerifiedAt: str(signup.email_verified_at),
         departmentGiven: str(signup.department_name),
-        departments,
+        departments: (Array.isArray(r.departments) ? r.departments : []).map(nameOf).filter(Boolean),
         jobCategory: str(r.job_category),
         jobType: str(r.job_type),
-        appointmentEnd: str(r.account_expires_on),
-        workstations,
-        roomCubicle: str(r.room_cubicle),
     };
 }
 
@@ -84,104 +76,52 @@ function formatDate(iso: string, withTime = false): string {
     });
 }
 
-function Row({ icon, label, children }: { icon: string; label: string; children: React.ReactNode }) {
-    return (
-        <div className="staff-detail-field-row">
-            <span className="material-icons-round staff-detail-field-icon" aria-hidden>{icon}</span>
-            <span className="staff-detail-field-label">{label}</span>
-            <span className="staff-detail-field-value" style={{ whiteSpace: 'normal' }}>{children}</span>
-        </div>
-    );
-}
-
 const normalize = (s: string) => s.trim().toLowerCase();
 
-export default function StaffSignupCard({ staffId, detailUrl }: { staffId: string; detailUrl: string }) {
-    const [info, setInfo] = useState<SignupInfo | null>(null);
-    const [failed, setFailed] = useState(false);
-
-    useEffect(() => {
-        let canceled = false;
-        setInfo(null);
-        setFailed(false);
-        (async () => {
-            try {
-                const res = await fetch(detailUrl, { credentials: 'include' });
-                if (!res.ok) throw new Error(String(res.status));
-                const data = await res.json();
-                if (!canceled) setInfo(parseSignupInfo(data));
-            } catch {
-                if (!canceled) setFailed(true);
-            }
-        })();
-        return () => { canceled = true; };
-    }, [staffId, detailUrl]);
-
+/** `record` is the GET /staff/{id} body: undefined while loading, null if it failed. */
+export default function StaffSignupCard({ record }: { record: unknown }) {
+    if (record === undefined || record === null) return null;
+    const info = parseSignupInfo(record);
     const departmentMismatch = Boolean(
-        info?.departmentGiven
+        info.departmentGiven
         && !info.departments.some(d => normalize(d) === normalize(info.departmentGiven)),
     );
+    const emailChecked = info.outcome
+        ? info.emailVerifiedAt
+            ? `Yes, ${formatDate(info.emailVerifiedAt, true)}`
+            : info.outcome === 'verify_identity' ? 'Yes, with the emailed code' : 'Not yet'
+        : '';
 
     return (
-        <div style={{ background: '#FFFFFF', borderRadius: 14, border: '1px solid #E4E7EC', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)', padding: '12px 14px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                <span className="material-icons-round" style={{ fontSize: 16, color: '#94A3B8' }}>how_to_reg</span>
-                <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: '#9CA3AF' }}>SIGNUP</span>
-            </div>
-            <div style={{ fontSize: 11.5, color: '#9CA3AF', marginBottom: 6 }}>How this person joined and the details they gave.</div>
-            {failed ? (
-                <div style={{ fontSize: 12, color: '#9CA3AF' }}>Couldn’t load signup details. Close and reopen this person to try again.</div>
-            ) : !info ? (
-                <div style={{ fontSize: 12, color: '#9CA3AF' }}>Loading…</div>
-            ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <Row icon="login" label="How they joined">{SOURCE_LABELS[info.source] || info.source || 'Not known'}</Row>
-                    {info.outcome && (
-                        <Row icon="verified" label="How it was checked">{OUTCOME_LABELS[info.outcome] || info.outcome}</Row>
-                    )}
-                    {info.requestedAt && <Row icon="schedule_send" label="Asked to join">{formatDate(info.requestedAt, true)}</Row>}
-                    {info.completedAt && (
-                        <Row icon="task_alt" label={info.outcome === 'pending_approval' ? 'Approved on' : 'Confirmed on'}>
-                            {formatDate(info.completedAt, true)}
-                        </Row>
-                    )}
-                    {info.outcome && (
-                        <Row icon="mark_email_read" label="Email checked">
-                            {info.emailVerifiedAt
-                                ? `Yes, ${formatDate(info.emailVerifiedAt, true)}`
-                                : info.outcome === 'verify_identity'
-                                    ? 'Yes, with the emailed code'
-                                    : 'Not yet'}
-                        </Row>
-                    )}
-                    {info.departmentGiven && (
-                        <Row icon="apartment" label="Department typed">
+        <DetailSection title="How they joined">
+            <dl className="sdp-rows">
+                <DetailRow label="Joined by" value={SOURCE_LABELS[info.source] || info.source} />
+                <DetailRow label="How it was checked" value={OUTCOME_LABELS[info.outcome] || info.outcome} />
+                <DetailRow label="Asked to join" value={formatDate(info.requestedAt, true)} />
+                <DetailRow
+                    label={info.outcome === 'pending_approval' ? 'Approved on' : 'Confirmed on'}
+                    value={formatDate(info.completedAt, true)}
+                />
+                <DetailRow label="Email checked" value={emailChecked} />
+                {info.departmentGiven && (
+                    <DetailRow label="Department typed">
+                        <span className="sdp-value">
                             {info.departmentGiven}
                             {departmentMismatch && (
                                 <span
+                                    className="sdp-chip sdp-chip--warn"
+                                    style={{ marginLeft: 6 }}
                                     title="The department they typed at signup is different from the one they were put in. Check they were matched to the right person."
-                                    style={{ display: 'inline-block', marginLeft: 6, fontSize: 10.5, fontWeight: 600, padding: '1px 7px', borderRadius: 999, background: '#FEF3C7', color: '#92400E', border: '1px solid #FDE68A' }}
                                 >
-                                    {info.departments.length ? `Put in ${info.departments.join(', ')} instead` : 'Not put in any department'}
+                                    {info.departments.length ? `Put in ${info.departments.join(', ')}` : 'No department'}
                                 </span>
                             )}
-                        </Row>
-                    )}
-                    <Row icon="medical_services" label="Job category">{JOB_CATEGORY_LABELS[info.jobCategory] || info.jobCategory || 'Not set'}</Row>
-                    <Row icon="work_history" label="Job type">{JOB_TYPE_LABELS[info.jobType] || info.jobType || 'Not set'}</Row>
-                    <Row icon="event_busy" label="Job ends on">{formatDate(info.appointmentEnd) || 'No end date'}</Row>
-                    <Row icon="place" label="Workstations">
-                        {info.workstations.length
-                            ? info.workstations.map((w, i) => (
-                                <span key={w.id || w.name}>
-                                    {i > 0 ? ', ' : ''}{w.name}{w.is_primary && info.workstations.length > 1 ? ' (main)' : ''}
-                                </span>
-                            ))
-                            : 'Not set'}
-                    </Row>
-                    <Row icon="meeting_room" label="Room / cubicle">{info.roomCubicle || 'Not set'}</Row>
-                </div>
-            )}
-        </div>
+                        </span>
+                    </DetailRow>
+                )}
+                <DetailRow label="Job category" value={JOB_CATEGORY_LABELS[info.jobCategory] || info.jobCategory} />
+                <DetailRow label="Job type" value={JOB_TYPE_LABELS[info.jobType] || info.jobType} />
+            </dl>
+        </DetailSection>
     );
 }

@@ -36,7 +36,11 @@ import DirectoryReviewsPanel, { fetchOpenDirectoryReviewCount } from '@/componen
 import { parseBulkNeedsReviewCount } from '@/lib/directory-reviews';
 import { parseCareUnits, type CareUnit } from '@/lib/care-units';
 import StaffSignupCard from '@/components/staff/StaffSignupCard';
+import { DetailRow, DetailSection, FormField, formatDob, StaffAvatar } from '@/components/staff/StaffDetailParts';
 import { parseStaffWorkstations, splitStaffWorkstations } from '@/lib/staff-workstations';
+import { fetchStaffRanks, rankIdForTitle, RANK_NOT_APPLICABLE, type StaffRankList } from '@/lib/staff-ranks';
+import RankPicker from '@/components/staff/RankPicker';
+import UnitMultiPicker from '@/components/staff/UnitMultiPicker';
 
 const STAFF_PAGE_CACHE_TTL_MS = 120_000;
 const STAFF_CACHE_LIST = STAFF_CACHE_LIST_KEY;
@@ -87,7 +91,9 @@ type StaffMember = {
     dob?: string;
     gender?: string;
     title?: string;
-    /** Honorific / prefix title (e.g. Dr, Prof) — stored as additional_title in the API. */
+    /** Public URL of their profile photo, when they've added one. */
+    profile_photo_url?: string;
+    /** Official rank name (from the rank list), returned by the API as additional_title. */
     additional_title?: string;
     highest_qualification?: string;
     is_doctor?: boolean;
@@ -483,6 +489,7 @@ function parseStaffList(raw: unknown): StaffMember[] {
                 gender: String(r.gender || '').trim().toLowerCase(),
                 title: String(r.title || r.job_title || '').trim(),
                 additional_title: String(r.additional_title || r.title_prefix || '').trim() || undefined,
+                profile_photo_url: String(r.profile_photo_url || r.avatar_url || '').trim() || undefined,
                 highest_qualification: String(r.highest_qualifications || r.highest_qualification || r.qualification || '').trim(),
                 is_doctor: Boolean(r.is_doctor ?? String(r.title_prefix || '').toLowerCase() === 'dr'),
                 signed_in_role_name: (() => {
@@ -670,8 +677,8 @@ function isStaffOnline(s: StaffMember, online: Set<string>): boolean {
     return candidates.some(c => online.has(c.trim().toLowerCase()));
 }
 
-/** Clinical / professional rank presets (optional field); custom values allowed via CustomSelect. */
-const STAFF_RANK_OPTIONS = [
+/** Job title presets (optional field); custom values allowed via CustomSelect. The official rank is separate. */
+const STAFF_JOB_TITLE_OPTIONS = [
     'House Officer',
     'Medical Officer',
     'Resident',
@@ -1126,29 +1133,6 @@ const staffDetailActionBtnDanger: CSSProperties = {
     color: '#DC2626',
 };
 
-function StaffDetailFieldRow({
-    icon,
-    label,
-    value,
-}: {
-    icon: string;
-    label: string;
-    value?: string | null;
-}) {
-    const display = (value ?? '').trim() || '—';
-    return (
-        <div className="staff-detail-field-row">
-            <span className="material-icons-round staff-detail-field-icon" aria-hidden>
-                {icon}
-            </span>
-            <span className="staff-detail-field-label">{label}</span>
-            <span className="staff-detail-field-value" title={display === '—' ? undefined : display}>
-                {display}
-            </span>
-        </div>
-    );
-}
-
 export default function StaffDirectoryManagement() {
     const [staff, setStaff] = useState<StaffMember[]>([]);
     const [loading, setLoading] = useState(true);
@@ -1166,6 +1150,10 @@ export default function StaffDirectoryManagement() {
     const [editGender, setEditGender] = useState('');
     const [editJobTitle, setEditJobTitle] = useState('');
     const [editAdditionalTitle, setEditAdditionalTitle] = useState('');
+    /** Rank id picked while editing; '' = rank left as it is. */
+    const [editRankId, setEditRankId] = useState('');
+    /** Official rank list; null until loaded, 'error' when it couldn't be loaded. */
+    const [rankList, setRankList] = useState<StaffRankList | 'error' | null>(null);
     const [editHighestQualification, setEditHighestQualification] = useState('');
     const [editDept, setEditDept] = useState('');
     const [editEmployeeId, setEditEmployeeId] = useState('');
@@ -1173,6 +1161,8 @@ export default function StaffDirectoryManagement() {
     /** Main workstation (care unit id or `not_applicable`; '' = none) and the others, while editing. */
     const [editPrimaryWorkstation, setEditPrimaryWorkstation] = useState('');
     const [editOtherWorkstations, setEditOtherWorkstations] = useState<string[]>([]);
+    /** Names of the staff member's current workstations, for ones not in the units list. */
+    const [editWorkstationNames, setEditWorkstationNames] = useState<Record<string, string>>({});
     /** As loaded from GET /staff/{id}; null until loaded, so an unloaded form never overwrites them. */
     const [editWorkstationsOriginal, setEditWorkstationsOriginal] = useState<{ primary: string; others: string[] } | null>(null);
     const [savingEdit, setSavingEdit] = useState(false);
@@ -1255,7 +1245,7 @@ export default function StaffDirectoryManagement() {
     const [processing, setProcessing] = useState(false);
     const [requestPhoneUpdatePending, setRequestPhoneUpdatePending] = useState(false);
     const [detailSignedInRole, setDetailSignedInRole] = useState<string | null>(null);
-    const [detailSignedInRoleLoading, setDetailSignedInRoleLoading] = useState(false);
+    const [, setDetailSignedInRoleLoading] = useState(false);
     const [adding, setAdding] = useState(false);
     const [sendingInvites, setSendingInvites] = useState(false);
     const [selectedStaffIds, setSelectedStaffIds] = useState<Set<string>>(() => new Set());
@@ -1355,6 +1345,7 @@ export default function StaffDirectoryManagement() {
         setEditGender(selected.gender || '');
         setEditJobTitle(selected.title || selected.job_title || '');
         setEditAdditionalTitle(selected.additional_title || '');
+        setEditRankId('');
         setEditHighestQualification(selected.highest_qualification || '');
         setEditDept(selected.dept || '');
         setEditEmployeeId(displayableEmployeeId(selected.employee_id));
@@ -1637,6 +1628,7 @@ export default function StaffDirectoryManagement() {
         setEditGender(selected.gender || '');
         setEditJobTitle(selected.title || selected.job_title || '');
         setEditAdditionalTitle(selected.additional_title || '');
+        setEditRankId('');
         setEditHighestQualification(selected.highest_qualification || '');
         setEditDept(selected.dept || '');
         setEditEmployeeId(displayableEmployeeId(selected.employee_id));
@@ -1660,14 +1652,25 @@ export default function StaffDirectoryManagement() {
         };
         const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
         measure();
-        window.addEventListener('scroll', schedule, { passive: true });
+        // Re-measure on any scroll (capture: also inner scroll areas) and on any layout change
+        // above or around the panel: the list loading, filters or search changing its rows,
+        // switching to edit mode. Otherwise the panel keeps a stale height and its bottom runs
+        // past the window, unreachable until the page is scrolled.
+        window.addEventListener('scroll', schedule, { passive: true, capture: true });
         window.addEventListener('resize', schedule);
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
+        const panel = detailPanelRef.current;
+        if (observer) {
+            observer.observe(document.body);
+            if (panel?.parentElement) observer.observe(panel.parentElement);
+        }
         return () => {
             if (frame) cancelAnimationFrame(frame);
-            window.removeEventListener('scroll', schedule);
+            window.removeEventListener('scroll', schedule, { capture: true });
             window.removeEventListener('resize', schedule);
+            observer?.disconnect();
         };
-    }, [hasSelected]);
+    }, [hasSelected, editingSelected]);
 
     // Current workstations come from the full record (list rows may not carry them).
     const editingStaffId = editingSelected ? selected?.id || '' : '';
@@ -1681,8 +1684,10 @@ export default function StaffDirectoryManagement() {
             try {
                 const res = await fetch(staffUrl(`/api/proxy/staff/${editingStaffId}`), { credentials: 'include' });
                 if (!res.ok) return;
-                const current = splitStaffWorkstations(parseStaffWorkstations(await res.json()));
+                const list = parseStaffWorkstations(await res.json());
+                const current = splitStaffWorkstations(list);
                 if (canceled) return;
+                setEditWorkstationNames(Object.fromEntries(list.filter(w => w.id).map(w => [w.id, w.name])));
                 setEditPrimaryWorkstation(current.primary);
                 setEditOtherWorkstations(current.others);
                 setEditWorkstationsOriginal(current);
@@ -1984,13 +1989,53 @@ export default function StaffDirectoryManagement() {
         return () => { canceled = true; };
     }, [showAddForm, editingSelected, careUnits]);
 
+    // Full record of the open person (GET /staff/{id}): workstations and signup details.
+    // Keyed by id so a stale record never shows for someone else; refetched after editing.
+    const [selectedDetailState, setSelectedDetailState] = useState<{ id: string; data: unknown } | null>(null);
+    const selectedDetailId = selected?.id || '';
+    useEffect(() => {
+        if (!selectedDetailId || editingSelected) return;
+        let canceled = false;
+        (async () => {
+            try {
+                const res = await fetch(staffUrl(`/api/proxy/staff/${selectedDetailId}`), { credentials: 'include' });
+                const data = res.ok ? await res.json() : null;
+                if (!canceled) setSelectedDetailState({ id: selectedDetailId, data });
+            } catch {
+                if (!canceled) setSelectedDetailState({ id: selectedDetailId, data: null });
+            }
+        })();
+        return () => { canceled = true; };
+    }, [selectedDetailId, editingSelected]);
+    /** undefined while loading, null if it couldn't load. */
+    const selectedDetail = selectedDetailState && selectedDetailState.id === selectedDetailId ? selectedDetailState.data : undefined;
+
+    // Official rank list for the edit form's Rank picker, loaded the first time it opens.
+    useEffect(() => {
+        if (!editingSelected || (rankList !== null && rankList !== 'error')) return;
+        let canceled = false;
+        fetchStaffRanks()
+            .then(list => { if (!canceled) setRankList(list); })
+            .catch(() => { if (!canceled) setRankList('error'); });
+        return () => { canceled = true; };
+    }, [editingSelected, rankList]);
+
+    const rankPickerValue = editRankId
+        || (rankList && rankList !== 'error' ? rankIdForTitle(rankList.ranks, editAdditionalTitle) : '');
+
     const workstationOptions = useMemo(() => {
         const units = [...(careUnits || [])].sort((a, b) => a.name.localeCompare(b.name));
+        const unitIds = new Set(units.map(u => u.id));
+        // Current workstations missing from the units list (e.g. a department) stay pickable by name.
+        const extra = Object.entries(editWorkstationNames)
+            .filter(([id]) => !unitIds.has(id))
+            .map(([id, name]) => ({ label: name, value: id }));
         return [
             { label: 'Not applicable', value: 'not_applicable' },
+            ...extra,
             ...units.map(u => ({ label: u.department_name ? `${u.name} · ${u.department_name}` : u.name, value: u.id, triggerLabel: u.name })),
         ];
-    }, [careUnits]);
+    }, [careUnits, editWorkstationNames]);
 
     const handleAdd = async () => {
         if (!isAddFormComplete) {
@@ -2401,9 +2446,6 @@ export default function StaffDirectoryManagement() {
                 patient_access: Boolean(
                     existing.patient_access ?? existing.can_access_patients ?? selected.patient_access ?? false,
                 ),
-                is_scheduler: Boolean(
-                    existing.is_scheduler ?? existing.scheduler ?? existing.can_schedule ?? selected.is_scheduler ?? false,
-                ),
             };
             if (employeeId) payload.employee_id = employeeId;
             if (hq) payload.is_doctor = Boolean(existing.is_doctor ?? isDoctorFromHighestQualification(hq));
@@ -2510,7 +2552,15 @@ export default function StaffDirectoryManagement() {
             const resolvedDeptId =
                 deptNameToId.get(editDept.trim().toLowerCase()) || selected.department_id;
             const trimmedHq = editHighestQualification.trim();
-            const trimmedAdditionalTitle = editAdditionalTitle.trim().slice(0, STAFF_CREATE_TITLE_MAX_LEN);
+            // A newly picked rank is sent as `rank_id`, plus its name as `additional_title`
+            // (where staff records carry the rank). "Not applicable" clears the rank.
+            const pickedRank = editRankId && rankList && rankList !== 'error'
+                ? rankList.ranks.find(r => r.id === editRankId)
+                : undefined;
+            const rankCleared = editRankId === RANK_NOT_APPLICABLE;
+            const trimmedAdditionalTitle = rankCleared
+                ? ''
+                : (pickedRank?.name || editAdditionalTitle).trim().slice(0, STAFF_CREATE_TITLE_MAX_LEN);
             const payload: Record<string, unknown> = {
                 first_name: editFirstName.trim(),
                 middle_name: editMiddleName.trim() || undefined,
@@ -2519,11 +2569,14 @@ export default function StaffDirectoryManagement() {
                 dob: editDob.trim() || undefined,
                 gender: editGender.trim() || undefined,
                 job_title: editJobTitle.trim(),
-                additional_title: trimmedAdditionalTitle || undefined,
+                // '' clears the rank ("No rank"); undefined leaves it as it is.
+                additional_title: rankCleared ? '' : (trimmedAdditionalTitle || undefined),
                 highest_qualification: trimmedHq || undefined,
                 department_id: resolvedDeptId || undefined,
                 patient_access: selected.patient_access,
-                is_scheduler: selected.is_scheduler,
+                // Scheduler access isn't edited here (Allow / Remove does that); resending it
+                // would grant real access to admins, who always read back as schedulers.
+                ...(editRankId ? { rank_id: editRankId } : {}),
                 ...(editAccountExpiresOn.trim()
                     ? { account_expires_on: editAccountExpiresOn.trim() }
                     : selected.account_expires_on
@@ -2737,7 +2790,10 @@ export default function StaffDirectoryManagement() {
                 </div>
 
                 {activeTab === 'directory' ? (
-                <main style={{ flex: 1, minWidth: 0, overflow: 'auto', padding: '20px 24px', background: 'var(--bg-900)' }}>
+                <main
+                    // Clip sideways only: a scrolling (overflow: auto) main stops the detail panel from sticking.
+                    style={{ flex: 1, minWidth: 0, overflowX: 'clip', padding: '20px 24px', background: 'var(--bg-900)' }}
+                >
 
                     {/* Add Staff Form — POST /staff/directory */}
                     {showAddForm && (
@@ -3001,8 +3057,8 @@ export default function StaffDirectoryManagement() {
                                     { label: 'Employee ID Z-A', value: 'employee_id-desc' },
                                     { label: 'Email A-Z', value: 'email-asc' },
                                     { label: 'Email Z-A', value: 'email-desc' },
-                                    { label: 'Rank A-Z', value: 'job_title-asc' },
-                                    { label: 'Rank Z-A', value: 'job_title-desc' },
+                                    { label: 'Job title A-Z', value: 'job_title-asc' },
+                                    { label: 'Job title Z-A', value: 'job_title-desc' },
                                     { label: 'Department A-Z', value: 'dept-asc' },
                                     { label: 'Department Z-A', value: 'dept-desc' },
                                     { label: 'Patient access: granted first', value: 'patient_access-asc' },
@@ -3022,7 +3078,7 @@ export default function StaffDirectoryManagement() {
                     <div
                         style={{
                             display: 'grid',
-                            gridTemplateColumns: selected ? 'minmax(0, 1fr) minmax(300px, 340px)' : '1fr',
+                            gridTemplateColumns: selected ? 'minmax(0, 1fr) minmax(340px, 400px)' : '1fr',
                             gap: 20,
                             alignItems: 'start',
                             width: '100%',
@@ -3112,7 +3168,7 @@ export default function StaffDirectoryManagement() {
                                                 Last Name {sortKey === 'last_name' && (sortDir === 'asc' ? '↑' : '↓')}
                                             </th>
                                             <th style={{ ...staffHeadCell, minWidth: 220, whiteSpace: 'nowrap', cursor: 'pointer', background: '#fafbfc', borderBottom: '1px solid var(--border-default)' }} onClick={() => toggleSort('email')}>Email {sortKey === 'email' && (sortDir === 'asc' ? '↑' : '↓')}</th>
-                                            <th style={{ ...staffHeadCell, minWidth: 130, whiteSpace: 'nowrap', cursor: 'pointer', background: '#fafbfc', borderBottom: '1px solid var(--border-default)' }} onClick={() => toggleSort('job_title')}>Rank {sortKey === 'job_title' && (sortDir === 'asc' ? '↑' : '↓')}</th>
+                                            <th style={{ ...staffHeadCell, minWidth: 130, whiteSpace: 'nowrap', cursor: 'pointer', background: '#fafbfc', borderBottom: '1px solid var(--border-default)' }} onClick={() => toggleSort('job_title')}>Job title {sortKey === 'job_title' && (sortDir === 'asc' ? '↑' : '↓')}</th>
                                             <th style={{ ...staffHeadCell, minWidth: 160, whiteSpace: 'nowrap', cursor: 'pointer', background: '#fafbfc', borderBottom: '1px solid var(--border-default)' }} onClick={() => toggleSort('dept')}>Department {sortKey === 'dept' && (sortDir === 'asc' ? '↑' : '↓')}</th>
                                             <th style={{ ...staffHeadCell, minWidth: 140, whiteSpace: 'nowrap', cursor: 'pointer', background: '#fafbfc', borderBottom: '1px solid var(--border-default)' }} onClick={() => toggleSort('patient_access')} title="Granted first, then no access">Patient Access {sortKey === 'patient_access' && (sortDir === 'asc' ? '↑' : '↓')}</th>
                                             <th style={{ ...staffHeadCell, minWidth: 120, whiteSpace: 'nowrap', cursor: 'pointer', background: '#fafbfc', borderBottom: '1px solid var(--border-default)' }} onClick={() => toggleSort('is_scheduler')} title="Schedulers first, then everyone else">Scheduler {sortKey === 'is_scheduler' && (sortDir === 'asc' ? '↑' : '↓')}</th>
@@ -3395,7 +3451,7 @@ export default function StaffDirectoryManagement() {
                                     alignSelf: 'start',
                                     position: 'sticky',
                                     top: DETAIL_PANEL_STICKY_TOP,
-                                    minWidth: 300,
+                                    minWidth: 340,
                                     maxWidth: 400,
                                     width: '100%',
                                     minHeight: 0,
@@ -3405,79 +3461,26 @@ export default function StaffDirectoryManagement() {
                                     flexDirection: 'column',
                                     overflow: 'hidden',
                                     boxSizing: 'border-box',
-                                    background: '#EDEEF2',
-                                    borderRadius: 16,
+                                    background: '#F3F4F7',
+                                    borderRadius: 14,
                                     border: '1px solid #E4E7EC',
                                     fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Helvetica, Arial, sans-serif',
                                 }}
                             >
                                 {editingSelected && (
-                                    <div
-                                        className="staff-detail-edit-toolbar"
-                                        style={{
-                                            flexShrink: 0,
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 6,
-                                            padding: '10px 12px',
-                                            background: '#FFFFFF',
-                                            borderBottom: '1px solid #E5E7EB',
-                                        }}
-                                    >
-                                        <p
-                                            style={{
-                                                flex: 1,
-                                                minWidth: 0,
-                                                margin: 0,
-                                                fontSize: 14,
-                                                fontWeight: 600,
-                                                color: '#111827',
-                                                lineHeight: 1.25,
-                                                overflow: 'hidden',
-                                                textOverflow: 'ellipsis',
-                                                whiteSpace: 'nowrap',
-                                            }}
-                                            title={`${editFirstName || selected.first_name} ${editLastName || selected.last_name}`}
-                                        >
-                                            {editFirstName || selected.first_name} {editLastName || selected.last_name}
-                                        </p>
-                                        <button
-                                            type="button"
-                                            className="btn btn-secondary btn-sm"
-                                            onClick={cancelStaffEdit}
-                                            disabled={savingEdit}
-                                            style={{ flexShrink: 0 }}
-                                        >
+                                    <div className="staff-detail-edit-toolbar sdp-edit-bar">
+                                        <div className="sdp-edit-bar__title">
+                                            <div className="sdp-edit-bar__eyebrow">Editing</div>
+                                            <div className="sdp-edit-bar__name" title={`${editFirstName || selected.first_name} ${editLastName || selected.last_name}`}>
+                                                {editFirstName || selected.first_name} {editLastName || selected.last_name}
+                                            </div>
+                                        </div>
+                                        <button type="button" className="btn btn-secondary btn-sm" onClick={cancelStaffEdit} disabled={savingEdit}>
                                             Cancel
                                         </button>
-                                        <button
-                                            type="button"
-                                            className="btn btn-primary btn-sm"
-                                            onClick={handleSaveSelected}
-                                            disabled={savingEdit}
-                                            style={{ flexShrink: 0, gap: 4 }}
-                                        >
-                                            <span className="material-icons-round" style={{ fontSize: 14 }}>save</span>
-                                            {savingEdit ? 'Saving…' : 'Save'}
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="btn btn-ghost btn-xs"
-                                            aria-label="Close"
-                                            onClick={() => { cancelStaffEdit(); setSelected(null); }}
-                                            style={{
-                                                width: 28,
-                                                height: 28,
-                                                borderRadius: '50%',
-                                                display: 'grid',
-                                                placeItems: 'center',
-                                                padding: 0,
-                                                color: '#9CA3AF',
-                                                background: '#F3F4F6',
-                                                flexShrink: 0,
-                                            }}
-                                        >
-                                            <span className="material-icons-round" style={{ fontSize: 16 }}>close</span>
+                                        <button type="button" className="btn btn-primary btn-sm" onClick={handleSaveSelected} disabled={savingEdit} style={{ gap: 4 }}>
+                                            <span className="material-icons-round" style={{ fontSize: 14 }}>{savingEdit ? 'hourglass_empty' : 'check'}</span>
+                                            {savingEdit ? 'Saving…' : 'Save changes'}
                                         </button>
                                     </div>
                                 )}
@@ -3492,354 +3495,104 @@ export default function StaffDirectoryManagement() {
                                         overscrollBehavior: 'contain',
                                         display: 'flex',
                                         flexDirection: 'column',
-                                        gap: 12,
-                                        padding: '10px 10px 12px',
+                                        gap: 10,
+                                        padding: 10,
                                         boxSizing: 'border-box',
                                     }}
                                     role="region"
                                     aria-label="Staff profile details"
                                 >
-                                {!editingSelected && (
-                                <div
-                                    style={{
-                                        background: '#FFFFFF',
-                                        borderRadius: 14,
-                                        border: '1px solid #E4E7EC',
-                                        boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
-                                    }}
-                                >
-                                    <div style={{ padding: '14px 14px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                                        <div style={{ minWidth: 0, flex: 1 }}>
-                                            <h3 style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.2, margin: 0, color: '#111827' }}>
-                                                {selected.first_name} {selected.last_name}
-                                            </h3>
-                                            <div style={{ fontSize: 12, color: '#6B7280', marginTop: 2 }}>
-                                                {selected.dept || 'Department'}{(editingSelected ? editEmployeeId : selected.employee_id) ? ` · ${editingSelected ? editEmployeeId : selected.employee_id}` : ''}
-                                            </div>
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                                            <button
-                                                type="button"
-                                                onClick={() => setEditingSelected(true)}
-                                                style={{
-                                                    display: 'inline-flex', alignItems: 'center', gap: 5,
-                                                    border: 'none', borderRadius: 8, padding: '6px 12px',
-                                                    fontSize: 12, fontWeight: 600, fontFamily: 'inherit',
-                                                    background: '#1E3A5F', color: '#fff', cursor: 'pointer',
-                                                }}
-                                            >
-                                                <span className="material-icons-round" style={{ fontSize: 14 }}>edit</span>
-                                                Edit
-                                            </button>
-                                            <button
-                                                type="button"
-                                                aria-label="Close"
-                                                onClick={() => { setEditingSelected(false); setSelected(null); }}
-                                                style={{ width: 30, height: 30, borderRadius: '50%', display: 'grid', placeItems: 'center', padding: 0, color: '#9CA3AF', background: '#F3F4F6', border: 'none', cursor: 'pointer' }}
-                                            >
-                                                <span className="material-icons-round" style={{ fontSize: 18 }}>close</span>
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <div style={{ padding: '0 14px 12px', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                                        {(() => {
-                                            const st = statusBadgeStyle(selected.status, selected);
-                                            return (
-                                        <span
-                                            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 999, border: `1px solid ${st.color}`, background: st.bg, color: st.color }}
-                                            title={
-                                                normalizeStaffStatus(selected.status) === 'active' && !hasSignedIn(selected)
-                                                    ? 'Account is set up but has never signed in'
-                                                    : undefined
-                                            }
-                                        >
-                                            <span style={{ width: 6, height: 6, borderRadius: '50%', background: st.color }} aria-hidden />
-                                            {st.label}
-                                        </span>
-                                            );
-                                        })()}
-                                        {selected.source ? (
-                                            <span
-                                                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 999, background: '#F8FAFC', color: '#475569', border: '1px solid #E2E8F0' }}
-                                                title="How this person entered the directory"
-                                            >
-                                                {SOURCE_LABELS[selected.source]}
-                                            </span>
-                                        ) : null}
-                                        {!isStaffOnline(selected, onlineIdSet) && isStaffLoggedOut(selected, loggedOutKeys) ? (
-                                            <span
-                                                title="No live mobile app session"
-                                                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 999, border: '1px solid #FCD34D', background: '#FEF3C7', color: '#92400E' }}
-                                            >
-                                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#D97706' }} aria-hidden />
-                                                Logged out
-                                            </span>
-                                        ) : null}
-                                        <span style={{ fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 999, background: '#FEF9C3', color: '#854D0E', border: '1px solid #FDE047', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 160 }} title={selected.job_title}>
-                                            {selected.job_title || 'Role'}
-                                        </span>
-                                        {detailSignedInRoleLoading ? (
-                                            <span style={{ fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 999, background: '#F3F4F6', color: '#64748B', border: '1px solid #E5E7EB' }}>Loading…</span>
-                                        ) : detailSignedInRole ? (
-                                            <span style={{ fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 999, background: '#EDE9FE', color: '#5B21B6', border: '1px solid #C4B5FD', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 180 }} title={detailSignedInRole}>
-                                                {detailSignedInRole}
-                                            </span>
-                                        ) : (
-                                            <span style={{ fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 999, background: '#F8FAFC', color: '#64748B', border: '1px solid #E2E8F0' }}>Not signed in</span>
-                                        )}
-                                        {(() => {
-                                            const expiryStr = selected.account_expires_on || '';
-                                            if (!expiryStr) return null;
-                                            const daysUntilExpiry = Math.ceil((new Date(expiryStr).getTime() - Date.now()) / 86400000);
-                                            const isExpiringSoon = daysUntilExpiry <= 30 && daysUntilExpiry > 0;
-                                            const isExpired = daysUntilExpiry <= 0;
-                                            if (!isExpired && !isExpiringSoon) return null;
-                                            return (
-                                                <span style={{ fontSize: 11, fontWeight: 600, padding: '4px 10px', borderRadius: 999, background: '#FEE2E2', color: '#DC2626', border: '1px solid #FECACA' }}>
-                                                    {isExpired ? 'Expired' : `${daysUntilExpiry} ${daysUntilExpiry === 1 ? 'day' : 'days'} left`}
-                                                </span>
-                                            );
-                                        })()}
-                                    </div>
-
-                                </div>
-                                )}
-
-                                {/* Personal Information */}
-                                <div style={{ background: '#FFFFFF', borderRadius: 14, border: '1px solid #E4E7EC', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)', padding: '12px 14px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: editingSelected ? 10 : 6 }}>
-                                        <span className="material-icons-round" style={{ fontSize: 16, color: '#94A3B8' }}>person</span>
-                                        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: '#9CA3AF', flex: 1 }}>PERSONAL INFORMATION</span>
-                                        {!editingSelected && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setEditingSelected(true)}
-                                                style={{ border: 'none', background: 'none', padding: 2, cursor: 'pointer', color: '#9CA3AF', display: 'inline-flex', alignItems: 'center', borderRadius: 4 }}
-                                                title="Edit personal information"
-                                            >
-                                                <span className="material-icons-round" style={{ fontSize: 15 }}>edit</span>
-                                            </button>
-                                        )}
-                                    </div>
-                                    {!editingSelected ? (
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                            {[
-                                                { icon: 'badge', label: 'First name', value: selected.first_name },
-                                                { icon: 'badge', label: 'Last name', value: selected.last_name },
-                                                { icon: 'badge', label: 'Middle name', value: selected.middle_name },
-                                                { icon: 'cake', label: 'Date of birth', value: selected.dob },
-                                                { icon: 'wc', label: 'Gender', value: selected.gender ? (selected.gender.charAt(0).toUpperCase() + selected.gender.slice(1)) : '' },
-                                            ].map(row => (
-                                                <StaffDetailFieldRow
-                                                    key={row.label}
-                                                    icon={row.icon}
-                                                    label={row.label}
-                                                    value={row.value}
-                                                />
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                                                <div style={{ minWidth: 0 }}>
-                                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>First name</label>
-                                                    <input className="input" value={editFirstName} onChange={e => setEditFirstName(e.target.value)} disabled={savingEdit} style={{ fontSize: 13, width: '100%', boxSizing: 'border-box', background: '#F5F6F8', border: '1px solid #E8EBF0', borderRadius: 8, padding: '7px 10px' }} />
+                                {!editingSelected && (() => {
+                                    const st = statusBadgeStyle(selected.status, selected);
+                                    const expiryStr = selected.account_expires_on || '';
+                                    const daysUntilExpiry = expiryStr ? Math.ceil((new Date(expiryStr).getTime() - Date.now()) / 86400000) : null;
+                                    const headline = [selected.additional_title || selected.job_title, selected.employee_id].filter(v => (v || '').trim()).join(' · ');
+                                    return (
+                                        <div className="sdp-header">
+                                            <div className="sdp-header__top">
+                                                <StaffAvatar key={selected.id} photoUrl={selected.profile_photo_url} firstName={selected.first_name} lastName={selected.last_name} />
+                                                <div className="sdp-header__id">
+                                                    <h3 className="sdp-header__name">{[selected.first_name, selected.middle_name, selected.last_name].filter(Boolean).join(' ')}</h3>
+                                                    {headline && <div className="sdp-header__sub">{headline}</div>}
+                                                    {selected.dept && <div className="sdp-header__dept">{selected.dept}</div>}
                                                 </div>
-                                                <div style={{ minWidth: 0 }}>
-                                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Last name</label>
-                                                    <input className="input" value={editLastName} onChange={e => setEditLastName(e.target.value)} disabled={savingEdit} style={{ fontSize: 13, width: '100%', boxSizing: 'border-box', background: '#F5F6F8', border: '1px solid #E8EBF0', borderRadius: 8, padding: '7px 10px' }} />
-                                                </div>
-                                            </div>
-                                            <div style={{ minWidth: 0 }}>
-                                                <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Middle name</label>
-                                                <input className="input" value={editMiddleName} onChange={e => setEditMiddleName(e.target.value)} disabled={savingEdit} style={{ fontSize: 13, width: '100%', boxSizing: 'border-box', background: '#F5F6F8', border: '1px solid #E8EBF0', borderRadius: 8, padding: '7px 10px' }} />
-                                            </div>
-                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                                                <div style={{ minWidth: 0 }}>
-                                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Date of birth</label>
-                                                    <DatePicker value={editDob} onChange={setEditDob} placeholder="Choose date" disabled={savingEdit} />
-                                                </div>
-                                                <div style={{ minWidth: 0 }}>
-                                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Gender</label>
-                                                    <CustomSelect value={editGender} onChange={v => setEditGender(v)} options={[{ label: 'Male', value: 'male' }, { label: 'Female', value: 'female' }, { label: 'Other', value: 'other' }]} placeholder="Choose" />
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Contact */}
-                                <div style={{ background: '#FFFFFF', borderRadius: 14, border: '1px solid #E4E7EC', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)', padding: '12px 14px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-                                        <span className="material-icons-round" style={{ fontSize: 16, color: '#94A3B8' }}>contact_mail</span>
-                                        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: '#9CA3AF' }}>CONTACT</span>
-                                    </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                        <div style={{ display: 'flex', alignItems: editingSelected || editingContactEmail ? 'stretch' : 'center', gap: 10, flexDirection: editingSelected || editingContactEmail ? 'column' : 'row' }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                                                <span className="material-icons-round" style={{ fontSize: 16, color: '#94A3B8', flexShrink: 0 }}>mail</span>
-                                                {editingSelected ? (
-                                                    <input
-                                                        className="input"
-                                                        type="email"
-                                                        value={editEmail}
-                                                        onChange={e => setEditEmail(e.target.value)}
-                                                        disabled={savingEdit}
-                                                        placeholder="Work email"
-                                                        style={{ fontSize: 13, width: '100%', boxSizing: 'border-box', background: '#F5F6F8', border: '1px solid #E8EBF0', borderRadius: 8, padding: '7px 10px', minWidth: 0 }}
-                                                    />
-                                                ) : editingContactEmail ? (
-                                                    <input
-                                                        className="input"
-                                                        type="email"
-                                                        value={contactEmailDraft}
-                                                        onChange={e => setContactEmailDraft(e.target.value)}
-                                                        disabled={savingContactEmail}
-                                                        placeholder="Work email"
-                                                        autoFocus
-                                                        style={{ fontSize: 13, width: '100%', boxSizing: 'border-box', background: '#F5F6F8', border: '1px solid #E8EBF0', borderRadius: 8, padding: '7px 10px', minWidth: 0 }}
-                                                    />
-                                                ) : (
-                                                    <span style={{ fontSize: 13, fontWeight: 500, color: '#111827', wordBreak: 'break-word', minWidth: 0, flex: 1 }}>
-                                                        {(selected.email || editEmail || '').trim() || '—'}
-                                                    </span>
-                                                )}
-                                                {!editingSelected && !editingContactEmail && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setContactEmailDraft((selected.email || editEmail || '').trim());
-                                                            setEditingContactEmail(true);
-                                                        }}
-                                                        disabled={savingContactEmail}
-                                                        style={{ flexShrink: 0, border: 'none', background: 'none', padding: '2px 4px', fontSize: 12, fontWeight: 600, color: savingContactEmail ? '#CBD5E1' : '#2563EB', cursor: savingContactEmail ? 'default' : 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}
-                                                    >
+                                                <div className="sdp-header__actions">
+                                                    <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditingSelected(true)} style={{ gap: 4 }}>
+                                                        <span className="material-icons-round" style={{ fontSize: 14 }}>edit</span>
                                                         Edit
                                                     </button>
-                                                )}
-                                            </div>
-                                            {editingContactEmail && !editingSelected && (
-                                                <div style={{ display: 'flex', gap: 8, paddingLeft: 26 }}>
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-secondary btn-sm"
-                                                        onClick={() => setEditingContactEmail(false)}
-                                                        disabled={savingContactEmail}
-                                                        style={{ fontSize: 12, padding: '5px 10px' }}
-                                                    >
-                                                        Cancel
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-primary btn-sm"
-                                                        onClick={() => { void saveContactEmail(); }}
-                                                        disabled={savingContactEmail}
-                                                        style={{ fontSize: 12, padding: '5px 10px' }}
-                                                    >
-                                                        {savingContactEmail ? 'Saving…' : 'Save'}
+                                                    <button type="button" className="sdp-icon-btn" aria-label="Close" onClick={() => { setEditingSelected(false); setSelected(null); }}>
+                                                        <span className="material-icons-round">close</span>
                                                     </button>
                                                 </div>
-                                            )}
-                                        </div>
-                                        {!editingSelected && (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                            <span className="material-icons-round" style={{ fontSize: 16, color: '#94A3B8', flexShrink: 0 }}>phone</span>
-                                            <span style={{ fontSize: 13, fontWeight: 500, color: (selected.phone || '').trim() ? '#111827' : '#9CA3AF', fontStyle: (selected.phone || '').trim() ? 'normal' : 'italic', minWidth: 0, flex: 1 }}>
-                                                {(selected.phone || '').trim() || 'Not on file'}
-                                            </span>
-                                            <button
-                                                type="button"
-                                                onClick={() => setPendingPhoneUpdate(true)}
-                                                disabled={requestPhoneUpdatePending}
-                                                style={{ flexShrink: 0, border: 'none', background: 'none', padding: '2px 4px', fontSize: 12, fontWeight: 600, color: requestPhoneUpdatePending ? '#CBD5E1' : '#2563EB', cursor: requestPhoneUpdatePending ? 'default' : 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}
-                                            >
-                                                {requestPhoneUpdatePending ? 'Sending…' : 'Update'}
-                                            </button>
-                                        </div>
-                                        )}
-                                        {!editingSelected && (() => {
-                                            const inviteMember = {
-                                                ...selected,
-                                                email: (selected.email || editEmail || '').trim(),
-                                            };
-                                            const selectedStatus = normalizeStaffStatus(selected.status);
-                                            const inviteEnabled = canSendStaffInviteEmail(inviteMember);
-                                            if (selectedStatus === 'in_directory') {
-                                                return (
-                                                    <div style={{ marginTop: 2, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                                                        Directory people join from the Helix app with the facility code — no invite email.
-                                                    </div>
-                                                );
-                                            }
-                                            return (
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-secondary btn-sm"
-                                                    disabled={sendingInvites || !inviteEnabled}
-                                                    title={inviteEmailTooltip(inviteMember)}
-                                                    onClick={() => { void handleSendInviteEmails([selected.id]); }}
-                                                    style={{
-                                                        width: '100%',
-                                                        justifyContent: 'center',
-                                                        marginTop: 2,
-                                                        borderRadius: 8,
-                                                        fontSize: 12,
-                                                        padding: '7px 12px',
-                                                        opacity: inviteEnabled ? 1 : 0.42,
-                                                        cursor: inviteEnabled && !sendingInvites ? 'pointer' : 'not-allowed',
-                                                        color: inviteEnabled ? undefined : 'var(--text-disabled)',
-                                                        borderColor: inviteEnabled ? undefined : 'var(--border-subtle)',
-                                                    }}
+                                            </div>
+                                            <div className="sdp-chips">
+                                                <span
+                                                    className="sdp-chip"
+                                                    style={{ borderColor: st.color, background: st.bg, color: st.color }}
+                                                    title={normalizeStaffStatus(selected.status) === 'active' && !hasSignedIn(selected) ? 'Account is set up but has never signed in' : undefined}
                                                 >
-                                                    <span
-                                                        className="material-icons-round"
-                                                        style={{
-                                                            fontSize: 15,
-                                                            color: inviteEnabled ? undefined : 'var(--text-disabled)',
-                                                        }}
-                                                    >
-                                                        {sendingInvites ? 'hourglass_empty' : 'mail'}
+                                                    <span className="sdp-chip__dot" style={{ background: st.color }} aria-hidden />
+                                                    {st.label}
+                                                </span>
+                                                {isStaffOnline(selected, onlineIdSet) ? (
+                                                    <span className="sdp-chip" style={{ borderColor: '#86efac', background: '#f0fdf4', color: '#15803d' }}>
+                                                        <span className="sdp-chip__dot" style={{ background: '#22c55e' }} aria-hidden />
+                                                        Online now
                                                     </span>
-                                                    {sendingInvites
-                                                        ? 'Sending invite…'
-                                                        : selectedStatus === 'active'
-                                                            ? 'Invite not needed'
-                                                            : selectedStatus === 'invite_expired' || selectedStatus === 'invited'
-                                                                ? 'Resend invite'
-                                                                : 'Send invite email'}
-                                                </button>
-                                            );
-                                        })()}
-                                    </div>
-                                </div>
+                                                ) : isStaffLoggedOut(selected, loggedOutKeys) ? (
+                                                    <span className="sdp-chip sdp-chip--warn" title="No live mobile app session">
+                                                        <span className="sdp-chip__dot" style={{ background: '#d97706' }} aria-hidden />
+                                                        Logged out
+                                                    </span>
+                                                ) : null}
+                                                {detailSignedInRole && (
+                                                    <span className="sdp-chip sdp-chip--role" title={`Signed in as ${detailSignedInRole}`}>
+                                                        {detailSignedInRole}
+                                                    </span>
+                                                )}
+                                                {selected.role === 'admin' && <span className="sdp-chip">Admin</span>}
+                                                {daysUntilExpiry !== null && daysUntilExpiry <= 30 && (
+                                                    <span className="sdp-chip sdp-chip--danger">
+                                                        {daysUntilExpiry <= 0 ? 'Access expired' : `Access ends in ${daysUntilExpiry} ${daysUntilExpiry === 1 ? 'day' : 'days'}`}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })()}
 
-                                {/* Employment */}
-                                <div style={{ background: '#FFFFFF', borderRadius: 14, border: '1px solid #E4E7EC', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)', padding: '12px 14px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: editingSelected ? 10 : 6 }}>
-                                        <span className="material-icons-round" style={{ fontSize: 16, color: '#94A3B8' }}>business_center</span>
-                                        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: '#9CA3AF' }}>EMPLOYMENT</span>
-                                    </div>
-                                    {!editingSelected ? (
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                            {[
-                                                { icon: 'badge', label: 'Employee ID', value: selected.employee_id },
-                                                { icon: 'apartment', label: 'Department', value: selected.dept },
-                                                { icon: 'workspace_premium', label: 'Title', value: selected.additional_title },
-                                                { icon: 'military_tech', label: 'Rank', value: selected.job_title },
-                                                { icon: 'school', label: 'Qualification', value: selected.highest_qualification },
-                                            ].map(row => (
-                                                <StaffDetailFieldRow
-                                                    key={row.label}
-                                                    icon={row.icon}
-                                                    label={row.label}
-                                                    value={row.value}
-                                                />
-                                            ))}
-                                            {/* Account Expiry — inline editable */}
-                                            <div className="staff-detail-field-row" style={{ alignItems: 'center' }}>
-                                                <span className="material-icons-round staff-detail-field-icon" aria-hidden>event_busy</span>
-                                                <span className="staff-detail-field-label">Expiry</span>
-                                                <span className="staff-detail-field-value">
+                                {/* ── Work ── */}
+                                {!editingSelected ? (() => {
+                                    const workstations = selectedDetail ? parseStaffWorkstations(selectedDetail) : [];
+                                    const main = workstations.find(w => w.is_primary);
+                                    const others = workstations.filter(w => w !== main);
+                                    return (
+                                        <DetailSection title="Work">
+                                            <dl className="sdp-rows">
+                                                <DetailRow label="Rank" value={selected.additional_title} />
+                                                <DetailRow label="Job title" value={selected.job_title && selected.job_title !== 'Staff' ? selected.job_title : ''} />
+                                                <DetailRow label="Department" value={selected.dept} />
+                                                {main && (
+                                                    <DetailRow label="Main workstation">
+                                                        <span className="sdp-value">
+                                                            {main.name}
+                                                            {main.room && <span className="sdp-muted"> · {main.room}</span>}
+                                                        </span>
+                                                    </DetailRow>
+                                                )}
+                                                {others.length > 0 && (
+                                                    <DetailRow label={main ? 'Also works in' : 'Workstations'}>
+                                                        <span className="sdp-tags">
+                                                            {others.map(w => (
+                                                                <span key={w.id || w.name} className="sdp-tag">{w.name}{w.room ? ` · ${w.room}` : ''}</span>
+                                                            ))}
+                                                        </span>
+                                                    </DetailRow>
+                                                )}
+                                                <DetailRow label="Qualification" value={selected.highest_qualification} />
+                                                <DetailRow label="Employee ID" value={displayableEmployeeId(selected.employee_id)} />
+                                                <DetailRow label="Access ends">
                                                     <DatePicker
                                                         value={editAccountExpiresOn}
                                                         onChange={(val) => {
@@ -3858,39 +3611,52 @@ export default function StaffDirectoryManagement() {
                                                                         const updated = { ...selected, account_expires_on: val || undefined };
                                                                         setSelected(updated);
                                                                         setStaff(prev => prev.map(s => s.id === selected.id ? updated : s));
-                                                                        showToast(val ? `Expiry: ${new Date(val).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}` : 'Expiry removed', 'success');
+                                                                        showToast(val ? `Access ends ${new Date(val).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}` : 'End date removed', 'success');
                                                                     } else {
-                                                                        showToast('Failed to update expiry', 'error');
+                                                                        showToast('Failed to update the end date', 'error');
                                                                     }
-                                                                } catch { showToast('Failed to update expiry', 'error'); }
+                                                                } catch { showToast('Failed to update the end date', 'error'); }
                                                             })();
                                                         }}
-                                                        placeholder="No expiry"
+                                                        placeholder="No end date"
                                                         minDate={new Date().toISOString().slice(0, 10)}
                                                         flat
                                                     />
-                                                </span>
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                            <div style={{ minWidth: 0 }}>
-                                                <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Employee ID</label>
-                                                <input
-                                                    className="input"
-                                                    value={editEmployeeId}
-                                                    onChange={e => setEditEmployeeId(e.target.value)}
+                                                </DetailRow>
+                                            </dl>
+                                        </DetailSection>
+                                    );
+                                })() : (
+                                    <DetailSection title="Work">
+                                        <div className="sdp-form">
+                                            <FormField label="Rank" full hint={rankList === 'error' ? 'Couldn’t load the official rank list. You can still type a rank.' : undefined} hintError={rankList === 'error'}>
+                                                <RankPicker
+                                                    list={rankList}
+                                                    rankId={rankPickerValue}
+                                                    text={editAdditionalTitle}
                                                     disabled={savingEdit}
-                                                    placeholder="e.g. HH-0206"
-                                                    style={{ fontSize: 13, width: '100%', boxSizing: 'border-box', background: '#F5F6F8', border: '1px solid #E8EBF0', borderRadius: 8, padding: '7px 10px' }}
+                                                    maxLength={STAFF_CREATE_TITLE_MAX_LEN}
+                                                    onChange={choice => {
+                                                        if ('rankId' in choice) {
+                                                            setEditRankId(choice.rankId);
+                                                            return;
+                                                        }
+                                                        // Typed rank: saved as the rank name only (no official rank id).
+                                                        setEditRankId('');
+                                                        setEditAdditionalTitle(choice.custom);
+                                                    }}
                                                 />
-                                            </div>
-                                            <div style={{ minWidth: 0 }}>
-                                                <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Department</label>
+                                            </FormField>
+                                            <FormField label="Job title">
+                                                <CustomSelect value={editJobTitle} onChange={setEditJobTitle} options={STAFF_JOB_TITLE_OPTIONS.map(t => ({ label: t, value: t }))} placeholder="Choose" allowCustom customEntryTitle="Custom job title" customEntryHint="Not listed? Type here, then Enter." customPlaceholder="Type job title, then Enter" />
+                                            </FormField>
+                                            <FormField label="Qualification">
+                                                <CustomSelect value={editHighestQualification} onChange={setEditHighestQualification} options={QUALIFICATION_OPTIONS.map(q => ({ label: q, value: q }))} placeholder="Choose" allowCustom customEntryTitle="Custom qualification" customEntryHint="Not listed below? Type here, then Enter." customPlaceholder="e.g. MBChB, then Enter" />
+                                            </FormField>
+                                            <FormField label="Department" full>
                                                 <CustomSelect value={editDept} onChange={setEditDept} options={departmentOptions.map(d => ({ label: d, value: d }))} placeholder="Choose department" />
-                                            </div>
-                                            <div style={{ minWidth: 0 }}>
-                                                <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Main workstation</label>
+                                            </FormField>
+                                            <FormField label="Main workstation" full hint="Units are set up under Departments.">
                                                 <CustomSelect
                                                     value={editPrimaryWorkstation}
                                                     onChange={v => {
@@ -3898,219 +3664,220 @@ export default function StaffDirectoryManagement() {
                                                         setEditOtherWorkstations(prev => prev.filter(id => id !== v));
                                                     }}
                                                     options={workstationOptions}
+                                                    requireQuery={workstationOptions.length > 200}
+                                                    searchPlaceholder="Search units"
                                                     placeholder={!editWorkstationsOriginal || careUnits === null ? 'Loading…' : 'None'}
                                                     disabled={savingEdit || !editWorkstationsOriginal}
                                                 />
-                                                <div style={{ marginTop: 4, fontSize: 10, color: '#9CA3AF' }}>The unit they mainly work in. Units are managed under Departments.</div>
-                                            </div>
+                                            </FormField>
                                             {editPrimaryWorkstation && editPrimaryWorkstation !== 'not_applicable' && (careUnits?.length ?? 0) > 1 && (
-                                                <div style={{ minWidth: 0 }}>
-                                                    <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>
-                                                        Also works in {editOtherWorkstations.length > 0 ? `(${editOtherWorkstations.length})` : ''}
-                                                    </label>
-                                                    <div style={{ maxHeight: 168, overflowY: 'auto', border: '1px solid #E8EBF0', borderRadius: 8, background: '#F5F6F8', padding: '4px 0' }}>
-                                                        {[...(careUnits || [])]
-                                                            .filter(u => u.id !== editPrimaryWorkstation)
-                                                            .sort((a, b) => a.name.localeCompare(b.name))
-                                                            .map(u => {
-                                                                const on = editOtherWorkstations.includes(u.id);
-                                                                return (
-                                                                    <label key={u.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 10px', fontSize: 12.5, color: '#1E293B', cursor: savingEdit ? 'default' : 'pointer' }}>
-                                                                        <input
-                                                                            type="checkbox"
-                                                                            checked={on}
-                                                                            disabled={savingEdit}
-                                                                            onChange={() => setEditOtherWorkstations(prev => (on ? prev.filter(id => id !== u.id) : [...prev, u.id]))}
-                                                                            style={{ accentColor: '#1B2A44' }}
-                                                                        />
-                                                                        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                                                            {u.name}{u.department_name ? <span style={{ color: '#9CA3AF' }}> · {u.department_name}</span> : null}
-                                                                        </span>
-                                                                    </label>
-                                                                );
-                                                            })}
-                                                    </div>
-                                                    <div style={{ marginTop: 4, fontSize: 10, color: '#9CA3AF' }}>Optional. Other units they cover.</div>
-                                                </div>
+                                                <FormField label="Also works in" optional full>
+                                                    <UnitMultiPicker
+                                                        units={careUnits}
+                                                        excludeId={editPrimaryWorkstation}
+                                                        value={editOtherWorkstations}
+                                                        knownNames={editWorkstationNames}
+                                                        onChange={setEditOtherWorkstations}
+                                                        disabled={savingEdit}
+                                                    />
+                                                </FormField>
                                             )}
-                                            <div style={{ minWidth: 0 }}>
-                                                <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Title</label>
-                                                <input
-                                                    className="input"
-                                                    value={editAdditionalTitle}
-                                                    onChange={e => setEditAdditionalTitle(e.target.value.slice(0, STAFF_CREATE_TITLE_MAX_LEN))}
-                                                    disabled={savingEdit}
-                                                    maxLength={STAFF_CREATE_TITLE_MAX_LEN}
-                                                    placeholder="e.g. Dr, Prof"
-                                                    style={{ fontSize: 13, width: '100%', boxSizing: 'border-box', background: '#F5F6F8', border: '1px solid #E8EBF0', borderRadius: 8, padding: '7px 10px' }}
-                                                />
-                                                <div style={{ marginTop: 4, fontSize: 10, color: '#9CA3AF' }}>
-                                                    {editAdditionalTitle.length}/{STAFF_CREATE_TITLE_MAX_LEN}
-                                                </div>
-                                            </div>
-                                            <div style={{ minWidth: 0 }}>
-                                                <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Rank</label>
-                                                <CustomSelect value={editJobTitle} onChange={setEditJobTitle} options={STAFF_RANK_OPTIONS.map(t => ({ label: t, value: t }))} placeholder="Choose rank" allowCustom customEntryTitle="Custom rank" customEntryHint="Not listed? Type here, then Enter." customPlaceholder="Type rank — Enter" />
-                                            </div>
-                                            <div style={{ minWidth: 0 }}>
-                                                <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Highest qualification</label>
-                                                <CustomSelect value={editHighestQualification} onChange={setEditHighestQualification} options={QUALIFICATION_OPTIONS.map(q => ({ label: q, value: q }))} placeholder="Choose qualification" allowCustom customEntryTitle="Custom qualification" customEntryHint="Not listed below? Type here, then Enter." customPlaceholder="e.g. MBChB — Enter" />
-                                            </div>
-                                            <div style={{ minWidth: 0 }}>
-                                                <label style={{ display: 'block', fontSize: 11, fontWeight: 500, color: '#9CA3AF', marginBottom: 4 }}>Account Expiry Date</label>
-                                                <DatePicker value={editAccountExpiresOn} onChange={setEditAccountExpiresOn} placeholder="No expiry" minDate={new Date().toISOString().slice(0, 10)} />
-                                                <div style={{ marginTop: 4, fontSize: 10, color: '#9CA3AF' }}>Leave empty for indefinite access.</div>
-                                            </div>
+                                            <FormField label="Employee ID" optional>
+                                                <input className="sdp-input" value={editEmployeeId} onChange={e => setEditEmployeeId(e.target.value)} disabled={savingEdit} placeholder="e.g. HH-0206" />
+                                            </FormField>
+                                            <FormField label="Access ends" optional>
+                                                <DatePicker value={editAccountExpiresOn} onChange={setEditAccountExpiresOn} placeholder="No end date" minDate={new Date().toISOString().slice(0, 10)} />
+                                            </FormField>
+                                        </div>
+                                    </DetailSection>
+                                )}
+
+                                {/* ── Profile ── */}
+                                <DetailSection title="Profile">
+                                    {!editingSelected ? (
+                                        <dl className="sdp-rows">
+                                            <DetailRow label="Name" value={[selected.first_name, selected.middle_name, selected.last_name].filter(Boolean).join(' ')} />
+                                            <DetailRow label="Date of birth" value={formatDob(selected.dob)} />
+                                            <DetailRow label="Gender" value={selected.gender ? selected.gender.charAt(0).toUpperCase() + selected.gender.slice(1) : ''} />
+                                        </dl>
+                                    ) : (
+                                        <div className="sdp-form">
+                                            <FormField label="First name">
+                                                <input className="sdp-input" value={editFirstName} onChange={e => setEditFirstName(e.target.value)} disabled={savingEdit} />
+                                            </FormField>
+                                            <FormField label="Last name">
+                                                <input className="sdp-input" value={editLastName} onChange={e => setEditLastName(e.target.value)} disabled={savingEdit} />
+                                            </FormField>
+                                            <FormField label="Middle name" optional full>
+                                                <input className="sdp-input" value={editMiddleName} onChange={e => setEditMiddleName(e.target.value)} disabled={savingEdit} />
+                                            </FormField>
+                                            <FormField label="Date of birth">
+                                                <DatePicker value={editDob} onChange={setEditDob} placeholder="Choose date" disabled={savingEdit} />
+                                            </FormField>
+                                            <FormField label="Gender">
+                                                <CustomSelect value={editGender} onChange={v => setEditGender(v)} options={[{ label: 'Male', value: 'male' }, { label: 'Female', value: 'female' }, { label: 'Other', value: 'other' }]} placeholder="Choose" />
+                                            </FormField>
                                         </div>
                                     )}
-                                </div>
+                                </DetailSection>
 
-                                {/* Signup — how they joined and what they gave (GET /staff/{id}) */}
-                                {!editingSelected && (
-                                    <StaffSignupCard staffId={selected.id} detailUrl={staffUrl(`/api/proxy/staff/${selected.id}`)} />
-                                )}
+                                {/* ── Contact ── */}
+                                <DetailSection title="Contact">
+                                    {editingSelected ? (
+                                        <div className="sdp-form">
+                                            <FormField label="Work email" full>
+                                                <input className="sdp-input" type="email" value={editEmail} onChange={e => setEditEmail(e.target.value)} disabled={savingEdit} placeholder="name@hospital.org" />
+                                            </FormField>
+                                        </div>
+                                    ) : (
+                                        <>
+                                            {editingContactEmail ? (
+                                                <div className="sdp-form" style={{ marginBottom: 8 }}>
+                                                    <FormField label="Work email" full>
+                                                        <input
+                                                            className="sdp-input"
+                                                            type="email"
+                                                            value={contactEmailDraft}
+                                                            onChange={e => setContactEmailDraft(e.target.value)}
+                                                            disabled={savingContactEmail}
+                                                            placeholder="name@hospital.org"
+                                                            autoFocus
+                                                            onKeyDown={e => {
+                                                                if (e.key === 'Enter') { e.preventDefault(); void saveContactEmail(); }
+                                                                if (e.key === 'Escape') setEditingContactEmail(false);
+                                                            }}
+                                                        />
+                                                    </FormField>
+                                                    <div className="sdp-field--full" style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                                                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingContactEmail(false)} disabled={savingContactEmail}>Cancel</button>
+                                                        <button type="button" className="btn btn-primary btn-sm" onClick={() => { void saveContactEmail(); }} disabled={savingContactEmail}>
+                                                            {savingContactEmail ? 'Saving…' : 'Save email'}
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ) : null}
+                                            <dl className="sdp-rows">
+                                                {!editingContactEmail && (
+                                                    <DetailRow label="Email">
+                                                        <span className="sdp-value sdp-value--clip" title={(selected.email || '').trim() || undefined}>{(selected.email || '').trim() || <span className="sdp-muted">Not on file</span>}</span>
+                                                        <button
+                                                            type="button"
+                                                            className="sdp-link"
+                                                            disabled={savingContactEmail}
+                                                            onClick={() => {
+                                                                setContactEmailDraft((selected.email || '').trim());
+                                                                setEditingContactEmail(true);
+                                                            }}
+                                                        >
+                                                            {(selected.email || '').trim() ? 'Change' : 'Add'}
+                                                        </button>
+                                                    </DetailRow>
+                                                )}
+                                                <DetailRow label="Phone">
+                                                    <span className="sdp-value sdp-value--clip">{(selected.phone || '').trim() || <span className="sdp-muted">Not on file</span>}</span>
+                                                    <button
+                                                        type="button"
+                                                        className="sdp-link"
+                                                        onClick={() => setPendingPhoneUpdate(true)}
+                                                        disabled={requestPhoneUpdatePending}
+                                                        title="Ask them to confirm a new number in the app"
+                                                    >
+                                                        {requestPhoneUpdatePending ? 'Sending…' : 'Update'}
+                                                    </button>
+                                                </DetailRow>
+                                            </dl>
+                                            {(() => {
+                                                const inviteMember = { ...selected, email: (selected.email || '').trim() };
+                                                const selectedStatus = normalizeStaffStatus(selected.status);
+                                                if (selectedStatus === 'in_directory') {
+                                                    return <p className="sdp-hint" style={{ margin: '6px 0 0' }}>Directory people join from the Helix app with the facility code, so no invite email is needed.</p>;
+                                                }
+                                                if (!canSendStaffInviteEmail(inviteMember)) return null;
+                                                return (
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-secondary btn-sm"
+                                                        disabled={sendingInvites}
+                                                        title={inviteEmailTooltip(inviteMember)}
+                                                        onClick={() => { void handleSendInviteEmails([selected.id]); }}
+                                                        style={{ width: '100%', justifyContent: 'center', marginTop: 8, gap: 6 }}
+                                                    >
+                                                        <span className="material-icons-round" style={{ fontSize: 15 }}>{sendingInvites ? 'hourglass_empty' : 'mail'}</span>
+                                                        {sendingInvites
+                                                            ? 'Sending invite…'
+                                                            : selectedStatus === 'invite_expired' || selectedStatus === 'invited'
+                                                                ? 'Resend invite email'
+                                                                : 'Send invite email'}
+                                                    </button>
+                                                );
+                                            })()}
+                                        </>
+                                    )}
+                                </DetailSection>
 
-                                {/* Patient Access */}
+                                {/* ── Access ── */}
                                 {!editingSelected && (
-                                <div style={{ background: '#FFFFFF', borderRadius: 14, border: '1px solid #E4E7EC', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)', padding: '12px 14px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                        <span className="material-icons-round" style={{ fontSize: 18, color: selected.patient_access ? '#16A34A' : '#94A3B8' }}>
-                                            {selected.patient_access ? 'verified_user' : 'shield'}
-                                        </span>
-                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                            <div style={{ fontSize: 12, fontWeight: 700, color: '#111827' }}>Patient records</div>
-                                            <div style={{ fontSize: 11, color: '#6B7280' }}>
-                                                {selected.patient_access ? 'Access granted' : 'No access'}
+                                    <DetailSection title="Access">
+                                        <div className="sdp-access">
+                                            <div className="sdp-access__text">
+                                                <div className="sdp-access__title">Patient records</div>
+                                                <div className="sdp-access__sub">{selected.patient_access ? 'Can view patient records' : 'Can’t view patient records'}</div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={selected.patient_access}
+                                                aria-label="Patient records access"
+                                                className="sdp-switch"
+                                                onClick={() => togglePatientAccess(selected.id, selected.patient_access)}
+                                            />
+                                        </div>
+                                        <div className="sdp-access">
+                                            <div className="sdp-access__text">
+                                                <div className="sdp-access__title">Scheduler</div>
+                                                <div className="sdp-access__sub">
+                                                    {selected.role === 'admin'
+                                                        ? 'Admins can always manage schedules'
+                                                        : selected.is_scheduler ? 'Can create and manage schedules' : 'Can’t manage schedules'}
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={selected.role === 'admin' || selected.is_scheduler}
+                                                aria-label="Scheduler access"
+                                                className="sdp-switch"
+                                                disabled={selected.role === 'admin'}
+                                                title={selected.role === 'admin' ? 'Change their system role to Staff to turn this off' : undefined}
+                                                onClick={() => toggleScheduler(selected.id, selected.is_scheduler)}
+                                            />
+                                        </div>
+                                        <div className="sdp-access">
+                                            <div className="sdp-access__text">
+                                                <div className="sdp-access__title">System role</div>
+                                                <div className="sdp-access__sub">{selected.role === 'admin' ? 'Can manage this facility in the admin portal' : 'Uses the Helix app only'}</div>
+                                            </div>
+                                            <div className="sdp-segment" role="group" aria-label="System role">
+                                                {(['staff', 'admin'] as const).map(r => (
+                                                    <button
+                                                        key={r}
+                                                        type="button"
+                                                        aria-pressed={selected.role === r}
+                                                        onClick={() => { if (selected.role !== r) assignRole(selected.id, r); }}
+                                                    >
+                                                        {r === 'admin' ? 'Admin' : 'Staff'}
+                                                    </button>
+                                                ))}
                                             </div>
                                         </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => togglePatientAccess(selected.id, selected.patient_access)}
-                                            style={{
-                                                flexShrink: 0, border: '1px solid #E5E7EB', borderRadius: 20,
-                                                padding: '5px 12px', fontSize: 11, fontWeight: 600, fontFamily: 'inherit',
-                                                cursor: 'pointer', background: '#fff', color: '#2563EB',
-                                            }}
-                                        >
-                                            {selected.patient_access ? 'Remove' : 'Grant'}
-                                        </button>
-                                    </div>
-                                </div>
+                                    </DetailSection>
                                 )}
 
-                                {/* Scheduler */}
-                                {!editingSelected && (
-                                <div style={{ background: '#FFFFFF', borderRadius: 14, border: '1px solid #E4E7EC', boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)', padding: '12px 14px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                        <span className="material-icons-round" style={{ fontSize: 18, color: selected.is_scheduler ? '#2563EB' : '#94A3B8' }}>
-                                            {selected.is_scheduler ? 'event_available' : 'event_busy'}
-                                        </span>
-                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                            <div style={{ fontSize: 12, fontWeight: 700, color: '#111827' }}>Scheduler</div>
-                                            <div style={{ fontSize: 11, color: '#6B7280' }}>
-                                                {selected.is_scheduler ? 'Can create and manage schedules' : 'No scheduling access'}
-                                            </div>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleScheduler(selected.id, selected.is_scheduler)}
-                                            style={{
-                                                flexShrink: 0, border: '1px solid #E5E7EB', borderRadius: 20,
-                                                padding: '5px 12px', fontSize: 11, fontWeight: 600, fontFamily: 'inherit',
-                                                cursor: 'pointer', background: '#fff', color: '#2563EB',
-                                            }}
-                                        >
-                                            {selected.is_scheduler ? 'Remove' : 'Allow'}
-                                        </button>
-                                    </div>
-                                </div>
-                                )}
-
-                                {/* System Role */}
-                                {!editingSelected && (
-                                <div
-                                    style={{
-                                        background: '#FFFFFF',
-                                        borderRadius: 14,
-                                        border: '1px solid #E4E7EC',
-                                        padding: '12px 14px',
-                                        boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
-                                    }}
-                                >
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <span className="material-icons-round" style={{ fontSize: 16, color: '#94A3B8' }}>shield</span>
-                                            <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: '#9CA3AF' }}>SYSTEM ROLE</span>
-                                        </div>
-                                        <span
-                                            style={{
-                                                fontSize: 11,
-                                                fontWeight: 700,
-                                                letterSpacing: '0.05em',
-                                                padding: '3px 9px',
-                                                borderRadius: 20,
-                                                background: selected.role === 'admin' ? 'rgba(99, 102, 241, 0.14)' : 'rgba(52, 199, 89, 0.14)',
-                                                color: selected.role === 'admin' ? '#4338CA' : '#166534',
-                                            }}
-                                        >
-                                            {selected.role === 'admin' ? 'Admin' : 'Staff'}
-                                        </span>
-                                    </div>
-                                    <div style={{ display: 'flex', background: '#F3F4F6', borderRadius: 8, padding: 3, gap: 3 }}>
-                                        {(['staff', 'admin'] as const).map(r => {
-                                            const isActive = selected.role === r;
-                                            const isAdmin = r === 'admin';
-                                            return (
-                                                <button
-                                                    key={r}
-                                                    type="button"
-                                                    onClick={() => { if (!isActive) assignRole(selected.id, r); }}
-                                                    style={{
-                                                        flex: 1,
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'center',
-                                                        gap: 5,
-                                                        padding: '6px 0',
-                                                        borderRadius: 6,
-                                                        fontSize: 12,
-                                                        fontWeight: isActive ? 600 : 500,
-                                                        border: 'none',
-                                                        cursor: isActive ? 'default' : 'pointer',
-                                                        background: isActive ? '#fff' : 'transparent',
-                                                        color: isActive ? (isAdmin ? '#4338CA' : '#166534') : '#9CA3AF',
-                                                        boxShadow: isActive ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
-                                                        transition: 'all 0.18s ease',
-                                                    }}
-                                                    onMouseEnter={e => { if (!isActive) e.currentTarget.style.color = '#374151'; }}
-                                                    onMouseLeave={e => { if (!isActive) e.currentTarget.style.color = '#9CA3AF'; }}
-                                                >
-                                                    <span className="material-icons-round" style={{ fontSize: 14 }}>
-                                                        {isAdmin ? 'admin_panel_settings' : 'person'}
-                                                    </span>
-                                                    {isAdmin ? 'Admin' : 'Staff'}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                                )}
+                                {!editingSelected && <StaffSignupCard record={selectedDetail} />}
 
                                 {!editingSelected && (
-                                <div
-                                    style={{
-                                        background: '#FFFFFF',
-                                        borderRadius: 14,
-                                        border: '1px solid #E4E7EC',
-                                        padding: '12px 14px',
-                                        boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
-                                    }}
-                                >
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
-                                        <span className="material-icons-round" style={{ fontSize: 16, color: '#94A3B8' }}>settings</span>
-                                        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: '#9CA3AF' }}>ACTIONS</span>
-                                    </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
+                                <DetailSection title="Account">
+                                    <div className="sdp-actions">
                                         {(() => {
                                             const flags = inviteFlagsByStaffId.get(selected.id);
                                             const selectedStatus = normalizeStaffStatus(selected.status);
@@ -4259,7 +4026,7 @@ export default function StaffDirectoryManagement() {
                                             );
                                         })()}
                                     </div>
-                                </div>
+                                </DetailSection>
                                 )}
                                 </div>
                             </div>

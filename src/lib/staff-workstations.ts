@@ -3,7 +3,7 @@
  * always an array of {id, name, is_primary}; `primary_workstation` may be an object or an id.
  * Ids are care unit ids, or `not_applicable` (same values as self-join `workstation_ids`).
  */
-export type StaffWorkstation = { id: string; name: string; is_primary: boolean };
+export type StaffWorkstation = { id: string; name: string; is_primary: boolean; room?: string };
 
 function rec(v: unknown): Record<string, unknown> | null {
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -30,11 +30,13 @@ export function parseStaffWorkstations(raw: unknown): StaffWorkstation[] {
             const id = str(wr.id);
             const name = str(wr.name) || id;
             if (!name) return null;
-            return { id, name, is_primary: Boolean(wr.is_primary) || (!!id && id === primaryId) };
+            const room = str(wr.room_cubicle) || undefined;
+            return { id, name, is_primary: Boolean(wr.is_primary) || (!!id && id === primaryId), ...(room ? { room } : {}) };
         })
         .filter((w): w is StaffWorkstation => Boolean(w));
     if (primary && !list.some(w => w.is_primary) && str(primary.name)) {
-        list.unshift({ id: str(primary.id), name: str(primary.name), is_primary: true });
+        const room = str(primary.room_cubicle) || undefined;
+        list.unshift({ id: str(primary.id), name: str(primary.name), is_primary: true, ...(room ? { room } : {}) });
     }
     return list;
 }
