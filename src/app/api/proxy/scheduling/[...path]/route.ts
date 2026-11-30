@@ -4,15 +4,28 @@ import { buildTenantUpstreamUrl, mergeFacilityIntoBody } from '@/lib/proxy-upstr
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3000';
 
+/** Scheduling routes the admin UI uses: Geofencing (clock-zones) and the roster setup tabs. */
+const ALLOWED = new Set([
+    'clock-zones',
+    'roster-settings',
+    'settings',
+    'shift-types',
+    'targets',
+    'roster',
+    'periods',
+    // Not in the backend yet; the screens report the 404 until it ships.
+    'roster-visibility',
+    'staff-rules',
+]);
+
 /**
- * Pass-through for /api/v1/scheduling/clock-zones* (the Geofencing tab; the rest of
- * Scheduling is not on this deployment). Adds the session's facility_id to the query,
+ * Pass-through for /api/v1/scheduling/{ALLOWED}*. Adds the session's facility_id to the query,
  * and to JSON object bodies that don't set one.
  */
 async function forward(req: NextRequest, params: Promise<{ path: string[] }>) {
     try {
         const { path } = await params;
-        if (path[0] !== 'clock-zones') return NextResponse.json({ error: 'Not found' }, { status: 404 });
+        if (!ALLOWED.has(path[0])) return NextResponse.json({ error: 'Not found' }, { status: 404 });
         const query = Object.fromEntries(req.nextUrl.searchParams.entries());
         const upstream = await buildTenantUpstreamUrl(
             req,
