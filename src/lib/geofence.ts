@@ -3,6 +3,8 @@
  * Where the API doesn't have that endpoint yet, the page falls back to a per-browser draft.
  */
 
+import { isSchedulingOffError, publishSchedulingEnabled } from '@/lib/facility-product';
+
 export type LatLng = [number, number];
 
 export type GeofenceZone = {
@@ -344,6 +346,10 @@ async function zoneRequest(path: string, method: string, body?: unknown): Promis
     let data: unknown = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     if (!res.ok) {
+        if (isSchedulingOffError(res.status, data)) {
+            publishSchedulingEnabled(false);
+            throw new ZoneApiError('Scheduling is turned off for your facility.', res.status, 'feature_not_in_plan');
+        }
         const rec = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
         const msg = [rec.message, rec.error, rec.detail].find(v => typeof v === 'string' && v.trim()) as string | undefined;
         const fallback = res.status === 403 ? 'You need schedule access to change clock-in zones.' : `Request failed (${res.status})`;
