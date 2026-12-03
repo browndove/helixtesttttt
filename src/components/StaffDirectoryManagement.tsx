@@ -93,6 +93,8 @@ type StaffMember = {
     title?: string;
     /** Public URL of their profile photo, when they've added one. */
     profile_photo_url?: string;
+    /** Workstations from the staff list (care units or departments), main first. */
+    workstations?: { id: string; name: string; is_primary: boolean }[];
     /** Official rank name (from the rank list), returned by the API as additional_title. */
     additional_title?: string;
     highest_qualification?: string;
@@ -490,6 +492,7 @@ function parseStaffList(raw: unknown): StaffMember[] {
                 title: String(r.title || r.job_title || '').trim(),
                 additional_title: String(r.additional_title || r.title_prefix || '').trim() || undefined,
                 profile_photo_url: String(r.profile_photo_url || r.avatar_url || '').trim() || undefined,
+                workstations: parseStaffWorkstations(r).filter(w => w.id && w.id !== 'not_applicable').map(w => ({ id: w.id, name: w.name, is_primary: w.is_primary })),
                 highest_qualification: String(r.highest_qualifications || r.highest_qualification || r.qualification || '').trim(),
                 is_doctor: Boolean(r.is_doctor ?? String(r.title_prefix || '').toLowerCase() === 'dr'),
                 signed_in_role_name: (() => {
@@ -1140,6 +1143,8 @@ export default function StaffDirectoryManagement() {
     const [search, setSearch] = useState('');
     const [toast, setToast] = useState<StaffToastState | null>(null);
     const [deptFilter, setDeptFilter] = useState('all');
+    /** 'all', 'none' (no workstation) or a workstation id. */
+    const [workstationFilter, setWorkstationFilter] = useState('all');
     const [selected, setSelected] = useState<StaffMember | null>(null);
     const [editingSelected, setEditingSelected] = useState(false);
     const [editFirstName, setEditFirstName] = useState('');
@@ -1421,6 +1426,30 @@ export default function StaffDirectoryManagement() {
     }, [selected]);
 
     const departments = useMemo(() => ['all', ...departmentOptions], [departmentOptions]);
+
+    // Workstation filter: every workstation someone is on, with a head count.
+    const workstationFilterOptions = useMemo(() => {
+        const counts = new Map<string, { name: string; n: number }>();
+        let none = 0;
+        for (const s of staff) {
+            const ws = s.workstations || [];
+            if (!ws.length) none++;
+            for (const w of ws) {
+                const cur = counts.get(w.id);
+                counts.set(w.id, { name: w.name || cur?.name || 'Workstation', n: (cur?.n || 0) + 1 });
+            }
+        }
+        const list = [...counts.entries()]
+            .sort((a, b) => a[1].name.localeCompare(b[1].name))
+            .map(([id, { name, n }]) => ({ value: id, label: `${name} (${n})`, triggerLabel: name }));
+        return [
+            { value: 'all', label: 'All workstations' },
+            ...list,
+            { value: 'none', label: `No workstation (${none})`, triggerLabel: 'No workstation' },
+        ];
+    }, [staff]);
+    // A filter for a workstation nobody is on any more falls back to all.
+    const workstationFilterValue = workstationFilterOptions.some(o => o.value === workstationFilter) ? workstationFilter : 'all';
     const deptNameToId = useMemo(() => {
         const m = new Map<string, string>();
         deptIdToName.forEach((name, id) => {
@@ -1869,10 +1898,13 @@ export default function StaffDirectoryManagement() {
             const q = search.toLowerCase();
             const matchSearch = search === '' || s.first_name.toLowerCase().includes(q) || s.last_name.toLowerCase().includes(q) || s.dept.toLowerCase().includes(q) || s.email.toLowerCase().includes(q) || s.employee_id.toLowerCase().includes(q) || s.job_title.toLowerCase().includes(q);
             const matchDept = deptFilter === 'all' || s.dept === deptFilter;
+            const ws = s.workstations || [];
+            const matchWorkstation = workstationFilterValue === 'all'
+                || (workstationFilterValue === 'none' ? ws.length === 0 : ws.some(w => w.id === workstationFilterValue));
             const matchStatus = statusFilter === 'logged_out'
                 ? (!isStaffOnline(s, onlineIdSet) && isStaffLoggedOut(s, loggedOutKeys))
                 : (statusFilter === 'all' || s.status === statusFilter);
-            return matchSearch && matchDept && matchStatus;
+            return matchSearch && matchDept && matchWorkstation && matchStatus;
         });
         if (sortKey === 'response_order') return f;
         const byName = (a: StaffMember, b: StaffMember) =>
@@ -1909,7 +1941,7 @@ export default function StaffDirectoryManagement() {
             const d = av.localeCompare(bv, undefined, { sensitivity: 'base', numeric: true });
             return (sortDir === 'asc' ? d : -d) || byName(a, b);
         });
-    }, [staffForList, search, deptFilter, statusFilter, sortKey, sortDir, lastSeenByKey, onlineIdSet, loggedOutKeys]);
+    }, [staffForList, search, deptFilter, workstationFilterValue, statusFilter, sortKey, sortDir, lastSeenByKey, onlineIdSet, loggedOutKeys]);
 
     const staffTotalPages = useMemo(() => Math.max(1, Math.ceil(filtered.length / staffPageSize)), [filtered.length, staffPageSize]);
     const paginatedFiltered = useMemo(
@@ -1967,7 +1999,7 @@ export default function StaffDirectoryManagement() {
 
     useEffect(() => {
         setStaffPage(1);
-    }, [search, deptFilter, statusFilter, sortKey, sortDir]);
+    }, [search, deptFilter, workstationFilter, statusFilter, sortKey, sortDir]);
 
     useEffect(() => {
         if (staffPage > staffTotalPages) setStaffPage(staffTotalPages);
@@ -2912,6 +2944,15 @@ export default function StaffDirectoryManagement() {
                                 placeholder="All Depts"
                             />
                         </div>
+                        <div style={{ minWidth: 240 }}>
+                            <CustomSelect
+                                value={workstationFilterValue}
+                                onChange={setWorkstationFilter}
+                                options={workstationFilterOptions}
+                                placeholder="All workstations"
+                                searchPlaceholder="Search workstations"
+                            />
+                        </div>
                         <div style={{ width: 1, height: 20, background: 'var(--border-subtle)' }} />
                         {!loading && onlineInFiltered > 0 && (
                             <div
@@ -3205,7 +3246,7 @@ export default function StaffDirectoryManagement() {
                                             <tr>
                                                 <td colSpan={loggedOutKeys.size > 0 ? 13 : 12} style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)', fontSize: 13 }}>
                                                     <span className="material-icons-round" style={{ fontSize: 24, display: 'block', marginBottom: 8, opacity: 0.4 }}>person_off</span>
-                                                    {search || deptFilter !== 'all' || statusFilter !== 'all' ? 'No staff match your filters.' : 'No staff members yet. Add staff above to get started.'}
+                                                    {search || deptFilter !== 'all' || workstationFilterValue !== 'all' || statusFilter !== 'all' ? 'No staff match your filters.' : 'No staff members yet. Add staff above to get started.'}
                                                 </td>
                                             </tr>
                                         )}
