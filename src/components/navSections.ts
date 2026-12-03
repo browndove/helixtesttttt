@@ -1,18 +1,23 @@
+/**
+ * Admin portal sidebar. `clinical` items are hidden for Scheduling-only facilities
+ * (no patients, beds, escalations, messaging or clinical tools there). `scheduling` items are
+ * hidden when a Full Helix facility has scheduling turned off.
+ */
 const navSections = [
     {
         title: 'Setup',
         items: [
             { icon: 'home', label: 'Home', href: '/home' },
             { icon: 'domain', label: 'Departments', href: '/departments' },
-            { icon: 'bed', label: 'Beds', href: '/beds' },
+            { icon: 'bed', label: 'Beds', href: '/beds', clinical: true },
             { icon: 'badge', label: 'Roles', href: '/roles' },
-            { icon: 'notifications_active', label: 'Escalation Config', href: '/escalation' },
+            { icon: 'notifications_active', label: 'Escalation Config', href: '/escalation', clinical: true },
             { icon: 'groups', label: 'Staff Management', href: '/staff' },
-            { icon: 'event_note', label: 'Scheduling', href: '/scheduling' },
-            { icon: 'personal_injury', label: 'Patients', href: '/patients' },
-            { icon: 'folder_shared', label: 'Patient List Folders', href: '/patient-list' },
-            { icon: 'diversity_3', label: 'Provider Teams', href: '/provider-teams' },
-            { icon: 'forum', label: 'External communication', href: '/external-communication' },
+            { icon: 'event_note', label: 'Scheduling', href: '/scheduling', scheduling: true },
+            { icon: 'personal_injury', label: 'Patients', href: '/patients', clinical: true },
+            { icon: 'folder_shared', label: 'Patient List Folders', href: '/patient-list', clinical: true },
+            { icon: 'diversity_3', label: 'Provider Teams', href: '/provider-teams', clinical: true },
+            { icon: 'forum', label: 'External communication', href: '/external-communication', clinical: true },
         ],
     },
     {

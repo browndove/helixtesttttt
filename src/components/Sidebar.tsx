@@ -14,11 +14,28 @@ import {
 } from '@/lib/facilityDisplayCache';
 import { clearClientFacilityIdCache, primeClientFacilityId } from '@/lib/facility-client';
 import { invalidateRolesPageCache } from '@/lib/rolesAdminCache';
+import {
+    clearCachedFacilityProduct,
+    clearCachedSchedulingEnabled,
+    FACILITY_PRODUCT_EVENT,
+    FACILITY_SCHEDULING_EVENT,
+    publishFacilityProduct,
+    publishSchedulingEnabled,
+    readCachedFacilityProduct,
+    readCachedSchedulingEnabled,
+    readFacilityProductFromPayload,
+    readSchedulingEnabled,
+    type FacilityProduct,
+} from '@/lib/facility-product';
 
 interface NavItem {
     icon: string;
     label: string;
     href: string;
+    /** Hidden for Scheduling-only facilities. */
+    clinical?: boolean;
+    /** Hidden when the facility has scheduling turned off. */
+    scheduling?: boolean;
 }
 
 interface SidebarSection {
@@ -96,10 +113,28 @@ export default function Sidebar({
     const [supportMode, setSupportMode] = useState(false);
     const [supportFacilityName, setSupportFacilityName] = useState<string | null>(null);
     const [endingSupportMode, setEndingSupportMode] = useState(false);
+    /** Facility product; null until known (all items show, as for Full Helix). */
+    const [product, setProduct] = useState<FacilityProduct | null>(null);
+    /** Scheduling on/off; null until known (shown). */
+    const [schedulingEnabled, setSchedulingEnabled] = useState<boolean | null>(null);
     const { logout } = useAuth();
+
+    // Follow product changes (loaded below, or switched from Settings).
+    useEffect(() => {
+        const onProduct = (e: Event) => setProduct((e as CustomEvent<FacilityProduct>).detail);
+        const onScheduling = (e: Event) => setSchedulingEnabled((e as CustomEvent<boolean>).detail);
+        window.addEventListener(FACILITY_PRODUCT_EVENT, onProduct);
+        window.addEventListener(FACILITY_SCHEDULING_EVENT, onScheduling);
+        return () => {
+            window.removeEventListener(FACILITY_PRODUCT_EVENT, onProduct);
+            window.removeEventListener(FACILITY_SCHEDULING_EVENT, onScheduling);
+        };
+    }, []);
 
     // After SSR/hydration, apply session cache before paint (avoids "Facility" / "User" flashes).
     useLayoutEffect(() => {
+        setProduct(readCachedFacilityProduct());
+        setSchedulingEnabled(readCachedSchedulingEnabled());
         const cachedFacility = readFacilityDisplayName();
         if (cachedFacility) setFacilityName(cachedFacility);
         const cachedUser = readCachedSidebarUser();
@@ -177,6 +212,9 @@ export default function Sidebar({
                     if (hospitalRes.ok) {
                         const hospitalData = await hospitalRes.json();
                         const resolvedName = getFacilityNameFromPayload(hospitalData);
+                        const product = readFacilityProductFromPayload(hospitalData);
+                        if (!cancelled && product) publishFacilityProduct(product);
+                        if (!cancelled && hospitalData) publishSchedulingEnabled(readSchedulingEnabled(hospitalData));
                         if (!cancelled && resolvedName && isLikelyFacilityDisplayName(resolvedName)) {
                             setFacilityName(resolvedName);
                             writeFacilityDisplayName(resolvedName);
@@ -245,6 +283,8 @@ export default function Sidebar({
         } finally {
             invalidateRolesPageCache();
             clearClientFacilityIdCache();
+            clearCachedFacilityProduct();
+            clearCachedSchedulingEnabled();
             if (typeof window !== 'undefined') {
                 window.location.assign('/internal/dashboard');
             } else {
@@ -334,7 +374,15 @@ export default function Sidebar({
 
             {/* Nav */}
             <nav style={{ flex: 1, overflowY: 'auto', padding: '14px 10px' }}>
-                {sections.map((section, si) => (
+                {sections
+                    .map(section => ({
+                        ...section,
+                        items: section.items.filter(item =>
+                            !(item.clinical && product === 'scheduling_only')
+                            && !(item.scheduling && schedulingEnabled === false)),
+                    }))
+                    .filter(section => section.items.length > 0)
+                    .map((section, si) => (
                     <div key={si} style={{ marginBottom: 22 }}>
                         {section.title && (
                             <div style={{
