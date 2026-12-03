@@ -101,6 +101,8 @@ export const API_ENDPOINTS = {
   FACILITY_EXTERNAL_MESSAGING: (id: string) => `/api/proxy/facilities/${id}/external-messaging`,
   FACILITY_CRITICAL_ALERT_SOUNDS: `/api/proxy/facilities/critical-alert-sounds`,
   FACILITY_CRITICAL_ALERT_SOUND: (id: string) => `/api/proxy/facilities/${id}/critical-alert-sound`,
+  FACILITY_SCHEDULING: (id: string) => `/api/proxy/facilities/${id}/scheduling`,
+  FACILITY_PRODUCT: (id: string) => `/api/proxy/facilities/${id}/product`,
   FACILITY_JOIN_CODE: (id: string) => `/api/proxy/facilities/${id}/join-code`,
   FACILITY_JOIN_REQUESTS: (id: string) => `/api/proxy/facilities/${id}/join-requests`,
   FACILITY_JOIN_DECIDE: (id: string, requestId: string) => `/api/proxy/facilities/${id}/join-requests/${requestId}/decide`,

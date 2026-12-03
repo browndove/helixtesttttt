@@ -12,7 +12,17 @@ import { formatGhanaPhoneInput, isValidGhanaPhone } from '@/lib/phone';
 import { MacVibrancyToast, MacVibrancyToastPortal } from '@/components/MacVibrancyToast';
 import CriticalAlertSoundPicker from '@/components/settings/CriticalAlertSoundPicker';
 import { readCriticalAlertSound } from '@/lib/critical-alert-sound';
-import { readFacilityProduct, type FacilityProduct } from '@/lib/facility-product';
+import {
+    FACILITY_PRODUCT_OPTIONS,
+    facilityProductErrorMessage,
+    facilityProductLabel,
+    publishFacilityProduct,
+    publishSchedulingEnabled,
+    readFacilityProduct,
+    readSchedulingEnabled,
+    schedulingSwitchErrorMessage,
+    type FacilityProduct,
+} from '@/lib/facility-product';
 
 type Admin = {
     id: string;
@@ -310,6 +320,84 @@ export default function SettingsPage() {
     const [criticalAlertSound, setCriticalAlertSound] = useState('classic');
     /** Scheduling-only facilities have no messaging, so retention and alert sound are hidden. */
     const [facilityProduct, setFacilityProduct] = useState<FacilityProduct>('full');
+    /** Product picked but not yet confirmed (switching to Scheduling only needs a confirm). */
+    const [pendingProduct, setPendingProduct] = useState<FacilityProduct | null>(null);
+    const [savingProduct, setSavingProduct] = useState(false);
+    /** Why the last product switch failed; shown in the Product row until the next try. */
+    const [productError, setProductError] = useState('');
+    /** Scheduling on/off (Full Helix only); turning it off needs a confirm. */
+    const [schedulingEnabled, setSchedulingEnabled] = useState(true);
+    const [confirmSchedulingOff, setConfirmSchedulingOff] = useState(false);
+    const [savingScheduling, setSavingScheduling] = useState(false);
+
+    const saveSchedulingEnabled = async (next: boolean) => {
+        if (!facilityId) return;
+        setSavingScheduling(true);
+        try {
+            const res = await fetch(API_ENDPOINTS.FACILITY_SCHEDULING(facilityId), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ scheduling_enabled: next }),
+            });
+            const data = await res.json().catch(() => ({} as Record<string, unknown>));
+            if (!res.ok) {
+                showToast(schedulingSwitchErrorMessage(res.status, data), 'error');
+                return;
+            }
+            const saved = readSchedulingEnabled(data && typeof data === 'object' && 'scheduling_enabled' in data ? data : { scheduling_enabled: next });
+            setSchedulingEnabled(saved);
+            publishSchedulingEnabled(saved);
+            setConfirmSchedulingOff(false);
+            showToast(saved
+                ? 'Scheduling turned on. Staff get it back within about 30 seconds.'
+                : 'Scheduling turned off. Staff lose it within about 30 seconds.', 'success');
+        } catch {
+            showToast('Couldn’t change scheduling.', 'error');
+        } finally {
+            setSavingScheduling(false);
+        }
+    };
+
+    /** PUT /facilities/{id}/product: facility admins (own facility) and internal admins. */
+    const saveFacilityProduct = async (next: FacilityProduct) => {
+        if (!facilityId || next === facilityProduct) { setPendingProduct(null); return; }
+        setProductError('');
+        setSavingProduct(true);
+        try {
+            const res = await fetch(API_ENDPOINTS.FACILITY_PRODUCT(facilityId), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ product: next }),
+            });
+            const data = await res.json().catch(() => ({} as Record<string, unknown>));
+            if (!res.ok) {
+                setProductError(res.status === 403
+                    ? 'Only this facility’s admins can change the product.'
+                    : res.status === 404 || res.status === 405
+                        ? 'The server can’t switch products yet. It needs the backend update that adds PUT /facilities/{id}/product.'
+                        : facilityProductErrorMessage(data, 'Couldn’t change the product.'));
+                return;
+            }
+            setProductError('');
+            // The reply is the updated facility; fall back to what was asked for.
+            const hasProduct = Boolean(data && typeof data === 'object' && ('product' in data || 'data' in data));
+            const product = hasProduct ? readFacilityProduct(data) : next;
+            const scheduling = hasProduct ? readSchedulingEnabled(data) : (next === 'scheduling_only' ? true : schedulingEnabled);
+            setFacilityProduct(product);
+            publishFacilityProduct(product);
+            setSchedulingEnabled(scheduling);
+            publishSchedulingEnabled(scheduling);
+            setConfirmSchedulingOff(false);
+            setPendingProduct(null);
+            showToast(`Switched to ${facilityProductLabel(product)}. Staff pick it up within about 30 seconds.`, 'success');
+        } catch {
+            setProductError('Couldn’t reach the server. Check your connection and try again.');
+        } finally {
+            setSavingProduct(false);
+        }
+    };
 
     const showToast = (message: string, variant: 'success' | 'error' | 'info' = 'success') => {
         setToast({ message, variant });
@@ -601,6 +689,9 @@ export default function SettingsPage() {
                 setRetentionMonths(retentionForSnapshot);
                 setCriticalAlertSound(readCriticalAlertSound(facJson));
                 setFacilityProduct(readFacilityProduct(facJson));
+                publishFacilityProduct(readFacilityProduct(facJson));
+                setSchedulingEnabled(readSchedulingEnabled(facJson));
+                publishSchedulingEnabled(readSchedulingEnabled(facJson));
             } else {
                 setScreenshotsAllowed(false);
                 setRetentionMonths(null);
@@ -954,6 +1045,115 @@ export default function SettingsPage() {
                                 </div>
                             ) : (
                                 <>
+                                    {/* product: Full Helix / Scheduling only (PUT /facilities/{id}/product) */}
+                                    <div className="settings-row settings-row--wrap">
+                                        <div style={{ marginBottom: 12 }}>
+                                            <div className="settings-row__label">Product</div>
+                                            <div className="settings-row__desc">
+                                                {FACILITY_PRODUCT_OPTIONS.find(o => o.value === facilityProduct)?.hint}
+                                                {' '}The side menu only shows the pages this product uses.
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                                            <div className="settings-pill-group" role="radiogroup" aria-label="Facility product">
+                                                {FACILITY_PRODUCT_OPTIONS.map(opt => {
+                                                    const selected = (pendingProduct ?? facilityProduct) === opt.value;
+                                                    return (
+                                                        <button
+                                                            key={opt.value}
+                                                            type="button"
+                                                            role="radio"
+                                                            aria-checked={selected}
+                                                            disabled={savingProduct}
+                                                            onClick={() => {
+                                                                setProductError('');
+                                                                if (opt.value === facilityProduct) { setPendingProduct(null); return; }
+                                                                if (opt.value === 'scheduling_only') { setPendingProduct(opt.value); return; }
+                                                                void saveFacilityProduct(opt.value);
+                                                            }}
+                                                            className={`settings-pill${selected ? ' active' : ''}`}
+                                                        >
+                                                            {opt.value === 'full' ? 'Full Helix (includes scheduling)' : opt.label}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                            {savingProduct && <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Saving…</span>}
+                                        </div>
+                                        {productError && (
+                                            <div role="alert" style={{ marginTop: 12, padding: '10px 14px', borderRadius: 10, border: '1px solid #FECACA', background: '#FEF2F2', display: 'flex', alignItems: 'flex-start', gap: 10, fontSize: 12.5, lineHeight: 1.5, color: '#991B1B' }}>
+                                                <span className="material-icons-round" style={{ fontSize: 18 }} aria-hidden>error_outline</span>
+                                                <span><strong>Not switched.</strong> {productError}</span>
+                                            </div>
+                                        )}
+                                        {pendingProduct === 'scheduling_only' && (
+                                            <div style={{ marginTop: 12, padding: '12px 14px', borderRadius: 10, border: '1px solid #FCD34D', background: '#FFFBEB', display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                                                <span className="material-icons-round" style={{ fontSize: 18, color: '#B45309' }} aria-hidden>warning</span>
+                                                <div style={{ flex: 1, minWidth: 220, fontSize: 12.5, lineHeight: 1.5, color: '#78350F' }}>
+                                                    <strong>Switch to Scheduling only?</strong> Staff will lose chat, calls and patients until you switch back.
+                                                    Nothing is deleted.
+                                                </div>
+                                                <div style={{ display: 'flex', gap: 8 }}>
+                                                    <button type="button" className="btn btn-secondary btn-sm" disabled={savingProduct} onClick={() => setPendingProduct(null)}>Cancel</button>
+                                                    <button type="button" className="btn btn-primary btn-sm" disabled={savingProduct} onClick={() => { void saveFacilityProduct('scheduling_only'); }}>
+                                                        {savingProduct ? 'Switching…' : 'Switch to Scheduling only'}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* scheduling on/off (PUT /facilities/{id}/scheduling); Full Helix only */}
+                                    {facilityProduct === 'full' && (
+                                    <div className="settings-row settings-row--wrap">
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+                                            <div>
+                                                <div className="settings-row__label">Scheduling</div>
+                                                <div className="settings-row__desc">
+                                                    {savingScheduling
+                                                        ? 'Saving…'
+                                                        : schedulingEnabled
+                                                            ? 'Staff can use rosters, leave, requests and clock-in.'
+                                                            : 'Turned off. Staff can’t see scheduling and get no scheduling reminders. Nothing is deleted.'}
+                                                </div>
+                                            </div>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                                                <span className={`badge ${schedulingEnabled ? 'badge-success' : 'badge-neutral'}`} style={{ fontSize: 10 }}>
+                                                    {schedulingEnabled ? 'On' : 'Off'}
+                                                </span>
+                                                <label className="toggle">
+                                                    <input
+                                                        type="checkbox"
+                                                        aria-label="Scheduling"
+                                                        checked={schedulingEnabled && !confirmSchedulingOff}
+                                                        disabled={savingScheduling}
+                                                        onChange={() => {
+                                                            if (schedulingEnabled) setConfirmSchedulingOff(true);
+                                                            else void saveSchedulingEnabled(true);
+                                                        }}
+                                                    />
+                                                    <span className="toggle-slider" />
+                                                </label>
+                                            </div>
+                                        </div>
+                                        {confirmSchedulingOff && (
+                                            <div style={{ marginTop: 12, padding: '12px 14px', borderRadius: 10, border: '1px solid #FCD34D', background: '#FFFBEB', display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                                                <span className="material-icons-round" style={{ fontSize: 18, color: '#B45309' }} aria-hidden>warning</span>
+                                                <div style={{ flex: 1, minWidth: 220, fontSize: 12.5, lineHeight: 1.5, color: '#78350F' }}>
+                                                    <strong>Turn off scheduling?</strong> Staff will lose access to scheduling. Rosters, leave and attendance are kept,
+                                                    and turning it back on brings everything back.
+                                                </div>
+                                                <div style={{ display: 'flex', gap: 8 }}>
+                                                    <button type="button" className="btn btn-secondary btn-sm" disabled={savingScheduling} onClick={() => setConfirmSchedulingOff(false)}>Cancel</button>
+                                                    <button type="button" className="btn btn-primary btn-sm" disabled={savingScheduling} onClick={() => { void saveSchedulingEnabled(false); }}>
+                                                        {savingScheduling ? 'Turning off…' : 'Turn off scheduling'}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                    )}
+
                                     {/* screenshots (GET/PUT /facilities/{id} screenshots_allowed) */}
                                     <div className="settings-row">
                                         <div>
