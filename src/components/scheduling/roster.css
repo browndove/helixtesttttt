@@ -196,3 +196,56 @@
   .ro-approval { grid-template-columns: minmax(0, 1fr); }
   .ro-select, .ro-deptpick { width: 100%; }
 }
+
+/* Facility-wide scheduling settings */
+.ro-inline-confirm { display: inline-flex; gap: 6px; white-space: nowrap; }
+.ro-year { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 22px; }
+.ro-year-item + .ro-year-item { border-top: 1px solid var(--border-subtle); }
+.ro-year__name { font-size: 15px; font-weight: 700; color: var(--text-primary); min-width: 56px; }
+.ro-year__state { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-muted); }
+.ro-link { border: none; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--helix-primary); text-decoration: underline; cursor: pointer; }
+
+/* ── Compact layout for the facility settings tabs (not Clock-in locations) ── */
+.ro-main { padding: 16px 20px 32px; }
+.ro-main .ro-page { max-width: 760px; }
+.ro-main .ro-stack { gap: 12px; }
+.ro-main .settings-section { border-radius: 10px; }
+.ro-main .settings-section__header { align-items: center; padding: 11px 16px; background: var(--surface-2); }
+.ro-main .settings-section__title { font-size: 13px; }
+.ro-main .settings-section__desc { margin-top: 1px; font-size: 11.5px; line-height: 1.45; max-width: none; }
+.ro-main .settings-row { gap: 12px; padding: 9px 16px; }
+.ro-main .settings-row__label { font-size: 12.5px; }
+.ro-main .settings-row__desc { margin-top: 1px; font-size: 11.5px; line-height: 1.4; }
+.ro-main .settings-pill-group { padding: 2px; }
+.ro-main .settings-pill { padding: 5px 12px; font-size: 12px; }
+.ro-main .ro-num { width: 92px; }
+.ro-main .ro-num .input { height: 32px; font-size: 13px; }
+.ro-main .ro-num.has-suffix .input { padding-right: 38px; }
+.ro-main .ro-num__suffix { right: 10px; font-size: 11px; }
+.ro-main .ro-table th { padding-top: 7px; padding-bottom: 7px; }
+.ro-main .ro-table td { padding: 5px 10px; }
+.ro-main .ro-table th:first-child, .ro-main .ro-table td:first-child { padding-left: 16px; }
+.ro-main .ro-table td .input { height: 32px; font-size: 13px; }
+.ro-main .ro-foot { padding: 8px 16px; font-size: 11.5px; }
+.ro-main .ro-empty { padding: 20px 16px; }
+.ro-main .ro-option__icon { width: 30px; height: 30px; }
+.ro-main .ro-year { padding: 10px 16px; }
+.ro-main .ro-callout { padding: 10px 12px; }
+
+/* Card heading icon */
+.ro-card-icon {
+  width: 28px; height: 28px; flex-shrink: 0; border-radius: 8px; display: grid; place-items: center;
+  background: rgba(30, 58, 95, 0.08); color: var(--helix-primary);
+}
+.ro-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+/* Large screens: use the width. Sections sit two per row; tables, callouts and the save bar span both. */
+@media (min-width: 1280px) {
+  .ro-main { padding: 18px 28px 32px; }
+  .ro-main .ro-page { max-width: 1480px; }
+  .ro-main .ro-stack { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .ro-main .ro-stack > .ro-wide,
+  .ro-main .ro-stack > .ro-callout,
+  .ro-main .ro-stack > .ro-savebar,
+  .ro-main .ro-stack > :only-child { grid-column: 1 / -1; }
+}

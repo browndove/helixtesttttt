@@ -4,18 +4,13 @@ import { buildTenantUpstreamUrl, mergeFacilityIntoBody } from '@/lib/proxy-upstr
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3000';
 
-/** Scheduling routes the admin UI uses: Geofencing (clock-zones) and the roster setup tabs. */
+/** Scheduling routes the admin panel uses: facility-wide settings only. */
 const ALLOWED = new Set([
     'clock-zones',
-    'roster-settings',
-    'settings',
+    'clock-settings',
     'shift-types',
-    'targets',
-    'roster',
-    'periods',
-    // Not in the backend yet; the screens report the 404 until it ships.
     'roster-visibility',
-    'staff-rules',
+    'leave-windows',
 ]);
 
 /**

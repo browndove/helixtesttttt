@@ -1,19 +1,19 @@
 /**
- * Client for the roster parts of the scheduling API (/api/v1/scheduling/*), called through
- * the /api/proxy/scheduling pass-through (which adds facility_id).
+ * Client for the facility-wide parts of the scheduling API (/api/v1/scheduling/*), called
+ * through the /api/proxy/scheduling pass-through (which adds facility_id). The admin panel
+ * only holds facility-wide settings; per-roster settings live in the scheduling app.
  *
- * Shapes follow the backend Swagger (api-prod /swagger/doc.json, Nov 2026):
- *   roster-settings  GET/PUT  ranks, pairing, shift rules, rest, approvals, windows (per department)
- *   settings         GET/PUT  department caps; holds hours_per_week and the cubicles (work_areas)
- *   shift-types      GET/PUT  facility shift codes (PUT upserts one code; there is no delete)
- *   targets          GET/PUT  staff needed per shift code (per department)
- *   roster           GET      department roster members
- *   periods          GET      roster periods (for "this roster only" staff rules)
- *
- * Not in the backend yet (the screens show them and say so):
- *   roster-visibility GET/PUT  Other Rosters visibility (facility)
- *   staff-rules       GET/PUT  specific staff rules (per department)
+ * Shapes follow the backend Swagger (api-prod /swagger/doc.json, Dec 2026):
+ *   shift-types              GET/PUT, DELETE /{code}   facility shift codes (PUT upserts one)
+ *   clock-settings           GET/PUT                   clock-in rules (partial update)
+ *   clock-zones              (src/lib/geofence.ts)     clock-in locations
+ *   roster-visibility        GET/PUT                   who sees other departments' rosters
+ *   leave-windows/{year}     GET, POST /publish        annual leave-month window
  */
+
+import { isSchedulingOffError, publishSchedulingEnabled } from '@/lib/facility-product';
+
+export const SCHEDULING_OFF_MESSAGE = 'Scheduling is turned off for your facility.';
 
 export class RosterApiError extends Error {
     constructor(message: string, public status: number) {
@@ -45,6 +45,11 @@ export async function schedFetch<T>(
         data = null;
     }
     if (!res.ok) {
+        if (isSchedulingOffError(res.status, data)) {
+            // Turned off while the page was open: the workspace switches to its "turned off" screen.
+            publishSchedulingEnabled(false);
+            throw new RosterApiError(SCHEDULING_OFF_MESSAGE, res.status);
+        }
         const rec = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
         const msg = [rec.message, rec.detail, rec.error].find(v => typeof v === 'string' && v.trim()) as string | undefined;
         throw new RosterApiError(
@@ -62,119 +67,8 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : t
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const rec = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const arr = (v: unknown) => (Array.isArray(v) ? v : []);
-const strs = (v: unknown) => arr(v).filter((x): x is string => typeof x === 'string');
 
-/* ── Roster settings ─────────────────────────────────────────── */
-export type Seniority = 'senior' | 'mid' | 'junior';
-export type PairingValue = 'required' | 'allowed' | 'not_allowed';
-export type ApprovalType = 'leave' | 'swap' | 'roster';
-export type RosterRank = { id: string; name: string; seniority: Seniority };
-export type RosterApproval = { type: ApprovalType; mode: 'any' | 'all'; approvers: string[] };
-export type DaysOffRule = { consecutive_shifts: number; rest_days_after: number; shift_codes: string[] };
-
-export type RosterSettings = {
-    department_id?: string;
-    preparation_period: 'monthly' | 'weekly' | 'daily';
-    workstation: { building: string; ward_unit: string };
-    ranks: RosterRank[];
-    require_senior_rank_id: string | null;
-    pairing: Record<string, PairingValue>;
-    max_hours_per_shift: number;
-    excess_hours: { enabled: boolean; method: 'carry_forward' | 'spread' };
-    rest: {
-        min_rest_hours: number;
-        max_consecutive_days: number;
-        min_days_off: number;
-        max_days_off: number;
-        weekend_day_off: boolean;
-        days_off_rules: DaysOffRule[];
-    };
-    approvals: RosterApproval[];
-    staff_review: { enabled: boolean; opens_days_before: number; deadline_days_before: number };
-    submission: {
-        availability_opens_days_before: number;
-        availability_deadline_days_before: number;
-        annual_leave_opens_days_before_year_end: number;
-        annual_leave_deadline_days_before_year_end: number;
-    };
-};
-
-export const SENIORITIES: Seniority[] = ['senior', 'mid', 'junior'];
-export const SENIORITY_LABEL: Record<Seniority, string> = { senior: 'Senior', mid: 'Mid-level', junior: 'Junior' };
-export const PAIRS = ['senior+senior', 'senior+mid', 'senior+junior', 'mid+mid', 'mid+junior', 'junior+junior'];
-export const APPROVAL_TYPES: ApprovalType[] = ['leave', 'swap', 'roster'];
-
-export function normalizeRosterSettings(raw: unknown): RosterSettings {
-    const r = rec(raw);
-    const ws = rec(r.workstation);
-    const ex = rec(r.excess_hours);
-    const rest = rec(r.rest);
-    const review = rec(r.staff_review);
-    const sub = rec(r.submission);
-    const approvals = arr(r.approvals).map(rec);
-    const pairing: Record<string, PairingValue> = {};
-    for (const [k, v] of Object.entries(rec(r.pairing))) {
-        if (v === 'required' || v === 'allowed' || v === 'not_allowed') pairing[k] = v;
-    }
-    const period = str(r.preparation_period);
-    return {
-        department_id: str(r.department_id) || undefined,
-        preparation_period: period === 'weekly' || period === 'daily' ? period : 'monthly',
-        workstation: { building: str(ws.building), ward_unit: str(ws.ward_unit) },
-        ranks: arr(r.ranks).map(rec).map(k => ({
-            id: str(k.id),
-            name: str(k.name),
-            seniority: (SENIORITIES as string[]).includes(str(k.seniority)) ? (k.seniority as Seniority) : 'mid',
-        })),
-        require_senior_rank_id: str(r.require_senior_rank_id) || null,
-        pairing,
-        max_hours_per_shift: num(r.max_hours_per_shift),
-        excess_hours: { enabled: !!ex.enabled, method: ex.method === 'spread' ? 'spread' : 'carry_forward' },
-        rest: {
-            min_rest_hours: num(rest.min_rest_hours),
-            max_consecutive_days: num(rest.max_consecutive_days),
-            min_days_off: num(rest.min_days_off),
-            max_days_off: num(rest.max_days_off),
-            weekend_day_off: !!rest.weekend_day_off,
-            days_off_rules: arr(rest.days_off_rules).map(rec).map(d => ({
-                consecutive_shifts: num(d.consecutive_shifts),
-                rest_days_after: num(d.rest_days_after),
-                shift_codes: strs(d.shift_codes),
-            })),
-        },
-        // Always carry the three approval types, even when none were saved yet.
-        approvals: APPROVAL_TYPES.map(type => {
-            const found = approvals.find(a => a.type === type);
-            return { type, mode: found?.mode === 'all' ? 'all' : 'any', approvers: strs(found?.approvers) };
-        }),
-        staff_review: { enabled: !!review.enabled, opens_days_before: num(review.opens_days_before), deadline_days_before: num(review.deadline_days_before) },
-        submission: {
-            availability_opens_days_before: num(sub.availability_opens_days_before),
-            availability_deadline_days_before: num(sub.availability_deadline_days_before),
-            annual_leave_opens_days_before_year_end: num(sub.annual_leave_opens_days_before_year_end),
-            annual_leave_deadline_days_before_year_end: num(sub.annual_leave_deadline_days_before_year_end),
-        },
-    };
-}
-
-/* ── Department settings (PUT replaces the whole row, so keep every field) ── */
-export type DepartmentSettings = Record<string, unknown> & {
-    hours_per_week: number;
-    work_area_kind: string;
-    work_areas: string[];
-};
-
-export function normalizeDepartmentSettings(raw: unknown): DepartmentSettings {
-    const r = rec(raw);
-    return {
-        ...r,
-        hours_per_week: num(r.hours_per_week),
-        work_area_kind: str(r.work_area_kind) || 'none',
-        work_areas: strs(r.work_areas),
-    };
-}
-
-/* ── Shift codes ─────────────────────────────────────────────── */
+/* ── Shift types (facility-wide codes) ───────────────────────── */
 export type ShiftType = {
     code: string;
     label: string;
@@ -184,6 +78,15 @@ export type ShiftType = {
     is_working: boolean;
     sort_order: number;
 };
+
+/** A time of day as HH:MM. The API sends "HH:MM[:SS]" or a pg time ({ Microseconds, Valid }). */
+function clockTime(v: unknown): string {
+    if (typeof v === 'string') return v.slice(0, 5);
+    const t = rec(v);
+    if (t.Valid === false || typeof t.Microseconds !== 'number') return '';
+    const mins = Math.round(t.Microseconds / 60_000_000) % (24 * 60);
+    return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+}
 
 /** hours may come back as a number, a string or a pg numeric ({int, exp}). */
 export function normalizeShiftType(raw: unknown): ShiftType {
@@ -197,8 +100,8 @@ export function normalizeShiftType(raw: unknown): ShiftType {
     return {
         code: str(r.code),
         label: str(r.label),
-        start_time: str(r.start_time).slice(0, 5),
-        end_time: str(r.end_time).slice(0, 5),
+        start_time: clockTime(r.start_time),
+        end_time: clockTime(r.end_time),
         hours,
         is_working: r.is_working !== false,
         sort_order: num(r.sort_order),
@@ -224,20 +127,50 @@ export function shiftHours(start: string, end: string): number {
     return Math.round((diff / 60) * 100) / 100;
 }
 
-/* ── Targets ─────────────────────────────────────────────────── */
-export type ShiftTarget = { code: string; role_id?: string; weekday?: number; target: number };
+/* ── Clock-in rules ──────────────────────────────────────────── */
+export type ClockMode = 'confirm' | 'automatic';
+export type ClockSettings = {
+    time_zone: string;
+    mode: ClockMode;
+    /** Clock-in only counts inside an enabled zone. */
+    boundary_enabled: boolean;
+    early_arrival_minutes: number;
+    short_tolerance_minutes: number;
+    auto_close_minutes: number;
+    clock_out_reminder_minutes: number;
+    gps_tolerance_m: number;
+    max_accuracy_m: number;
+};
 
-export function normalizeTargets(raw: unknown): ShiftTarget[] {
-    return arr(rec(raw).targets).map(rec).map(t => {
-        const out: ShiftTarget = { code: str(t.code), target: num(t.target) };
-        if (str(t.role_id)) out.role_id = str(t.role_id);
-        if (typeof t.weekday === 'number') out.weekday = t.weekday;
-        return out;
-    }).filter(t => t.code);
+export const CLOCK_DEFAULTS: ClockSettings = {
+    time_zone: 'Africa/Accra',
+    mode: 'confirm',
+    boundary_enabled: false,
+    early_arrival_minutes: 30,
+    short_tolerance_minutes: 10,
+    auto_close_minutes: 120,
+    clock_out_reminder_minutes: 15,
+    gps_tolerance_m: 100,
+    max_accuracy_m: 200,
+};
+
+export function normalizeClockSettings(raw: unknown): ClockSettings & { enabledIncludeZones: number } {
+    const r = rec(rec(raw).data ?? raw);
+    const n = (k: keyof ClockSettings) => (typeof r[k] === 'number' ? (r[k] as number) : CLOCK_DEFAULTS[k] as number);
+    const zones = arr(r.zones).map(rec);
+    return {
+        time_zone: str(r.time_zone) || CLOCK_DEFAULTS.time_zone,
+        mode: r.mode === 'automatic' ? 'automatic' : 'confirm',
+        boundary_enabled: r.boundary_enabled === true,
+        early_arrival_minutes: n('early_arrival_minutes'),
+        short_tolerance_minutes: n('short_tolerance_minutes'),
+        auto_close_minutes: n('auto_close_minutes'),
+        clock_out_reminder_minutes: n('clock_out_reminder_minutes'),
+        gps_tolerance_m: n('gps_tolerance_m'),
+        max_accuracy_m: n('max_accuracy_m'),
+        enabledIncludeZones: zones.filter(z => z.enabled !== false && str(z.kind || z.type || 'include') !== 'exclude').length,
+    };
 }
-
-/** The plain per-code row (no role, no weekday) is the "min staff" a shift needs. */
-export const isPlainTarget = (t: ShiftTarget) => !t.role_id && t.weekday === undefined;
 
 /* ── People ──────────────────────────────────────────────────── */
 export type Person = { id: string; name: string; sub: string };
@@ -254,75 +187,36 @@ export function initialsOf(name: string): string {
     return name.split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join('').toUpperCase() || '?';
 }
 
-/* ── Periods ─────────────────────────────────────────────────── */
-export type RosterPeriod = { id: string; start_date: string; end_date: string; status: string };
-
-export function listPeriods(raw: unknown): RosterPeriod[] {
-    const list = Array.isArray(raw) ? raw : arr(rec(raw).periods ?? rec(raw).items);
-    return list.map(rec).map(p => ({ id: str(p.id), start_date: str(p.start_date).slice(0, 10), end_date: str(p.end_date).slice(0, 10), status: str(p.status) }))
-        .filter(p => p.id)
-        .sort((a, b) => b.start_date.localeCompare(a.start_date));
-}
-
-/* ── Other Rosters visibility (proposed endpoint: roster-visibility) ── */
+/* ── Roster visibility (who sees other departments' rosters) ──── */
 export type VisibilityMode = 'everyone' | 'own_department' | 'counts_only';
-export type RosterVisibility = { mode: VisibilityMode; see_all_user_ids: string[] };
+/** viewer_ids see every roster whatever the mode. */
+export type RosterVisibility = { mode: VisibilityMode; viewer_ids: string[] };
 
-export function normalizeVisibility(raw: unknown): RosterVisibility {
-    const r = rec(raw);
+export function normalizeVisibility(raw: unknown): RosterVisibility & { viewers: Person[]; can_edit: boolean } {
+    const r = rec(rec(raw).data ?? raw);
     const mode = str(r.mode);
+    const viewers = arr(r.viewers).map(personFromStaff).filter((p): p is Person => !!p);
     return {
         mode: mode === 'own_department' || mode === 'counts_only' ? mode : 'everyone',
-        see_all_user_ids: strs(r.see_all_user_ids),
+        viewer_ids: viewers.map(v => v.id),
+        viewers,
+        can_edit: r.can_edit !== false,
     };
 }
 
-/* ── Specific staff rules (proposed endpoint: staff-rules) ──────────── */
-export type StaffRuleKind = 'only_works' | 'cant_work';
-export type StaffRuleDuration = 'always' | 'date_range' | 'this_roster';
-export type StaffRuleStrictness = 'must' | 'try';
+/* ── Annual leave year ───────────────────────────────────────── */
+export type LeaveWindow = { year: number; published: boolean; published_at: string };
 
-export type StaffRule = {
-    id: string;
-    staff_id: string;
-    kind: StaffRuleKind;
-    /** 0 = Monday … 6 = Sunday (same as targets). Empty = any day. */
-    weekdays: number[];
-    /** Shift codes. Empty = any shift. */
-    shift_codes: string[];
-    duration: StaffRuleDuration;
-    start_date: string;
-    end_date: string;
-    period_id: string;
-    strictness: StaffRuleStrictness;
-};
-
-export function normalizeStaffRules(raw: unknown): StaffRule[] {
-    const list = Array.isArray(raw) ? raw : arr(rec(raw).rules);
-    return list.map(rec).map(r => ({
-        id: str(r.id) || newId(),
-        staff_id: str(r.staff_id),
-        kind: r.kind === 'cant_work' ? 'cant_work' : 'only_works',
-        weekdays: arr(r.weekdays).filter((n): n is number => typeof n === 'number' && n >= 0 && n <= 6),
-        shift_codes: strs(r.shift_codes),
-        duration: r.duration === 'date_range' || r.duration === 'this_roster' ? r.duration : 'always',
-        start_date: str(r.start_date).slice(0, 10),
-        end_date: str(r.end_date).slice(0, 10),
-        period_id: str(r.period_id),
-        strictness: r.strictness === 'try' ? 'try' : 'must',
-    }) as StaffRule).filter(r => r.staff_id);
+/** pgtype.Timestamptz may arrive as a string or { Time, Valid }. */
+function timestamp(v: unknown): string {
+    if (typeof v === 'string') return v;
+    const t = rec(v);
+    return t.Valid === false ? '' : str(t.Time ?? t.time);
 }
 
-export function newId(): string {
-    return typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `r-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+export function normalizeLeaveWindow(raw: unknown, year: number): LeaveWindow {
+    const r = rec(rec(raw).data ?? raw);
+    return { year: num(r.year) || year, published: r.published === true, published_at: timestamp(r.published_at) };
 }
-
-export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-export function formatDate(iso: string): string {
-    if (!iso) return '';
-    const d = new Date(`${iso}T00:00:00`);
-    return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-}

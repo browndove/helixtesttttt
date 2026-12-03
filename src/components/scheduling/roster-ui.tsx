@@ -13,8 +13,12 @@ export const Icon = ({ name, className, size }: { name: string; className?: stri
 );
 
 /** A settings card: header (title, description, actions) then rows or a padded body. */
-export function Card({ title, sub, actions, children, id, flush }: {
+export function Card({ title, sub, actions, children, id, flush, icon, wide }: {
     title: ReactNode;
+    /** On wide screens, span the full width instead of one column. */
+    wide?: boolean;
+    /** Material icon shown beside the title. */
+    icon?: string;
     sub?: ReactNode;
     actions?: ReactNode;
     children: ReactNode;
@@ -23,11 +27,14 @@ export function Card({ title, sub, actions, children, id, flush }: {
     flush?: boolean;
 }) {
     return (
-        <section className="settings-section" id={id}>
+        <section className={`settings-section${wide ? ' ro-wide' : ''}`} id={id}>
             <div className="settings-section__header">
-                <div>
-                    <h3 className="settings-section__title ro-title">{title}</h3>
-                    {sub && <p className="settings-section__desc">{sub}</p>}
+                <div className="ro-card-head">
+                    {icon && <span className="ro-card-icon"><Icon name={icon} size={16} /></span>}
+                    <div style={{ minWidth: 0 }}>
+                        <h3 className="settings-section__title ro-title">{title}</h3>
+                        {sub && <p className="settings-section__desc">{sub}</p>}
+                    </div>
                 </div>
                 {actions && <div className="ro-actions">{actions}</div>}
             </div>

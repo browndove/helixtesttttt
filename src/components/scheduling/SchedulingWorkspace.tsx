@@ -3,37 +3,41 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import FacilityGeofence from '@/components/geofence/FacilityGeofence';
 import { MacVibrancyToast, MacVibrancyToastPortal, macToastLeading } from '@/components/MacVibrancyToast';
-import { API_ENDPOINTS } from '@/lib/config';
-import { appendFacilityIdForProxy, getCachedClientFacilityId } from '@/lib/facility-client';
 import { fetchAllStaffPayload } from '@/lib/fetch-all-staff';
-import { personFromStaff, type Person } from '@/lib/roster-api';
+import { personFromStaff, SCHEDULING_OFF_MESSAGE, type Person } from '@/lib/roster-api';
+import { FACILITY_SCHEDULING_EVENT, readCachedSchedulingEnabled } from '@/lib/facility-product';
 import TopBar from '@/components/TopBar';
-import CustomSelect from '@/components/CustomSelect';
-// Geofencing (a glass page) still needs its tokens and the .sc-main--fill rule.
 import '@/components/glass/glass-page.css';
 import './scheduling.css';
 import './roster.css';
-import OtherRostersTab from './OtherRostersTab';
-import RosterSettingsTab from './RosterSettingsTab';
-import StaffRulesTab from './StaffRulesTab';
+import ClockRulesTab from './ClockRulesTab';
+import LeaveYearTab from './LeaveYearTab';
+import RosterVisibilityTab from './RosterVisibilityTab';
+import ShiftTypesTab from './ShiftTypesTab';
 import { Empty, Icon, type Notify } from './roster-ui';
 
-type Tab = 'roster-settings' | 'staff-rules' | 'other-rosters' | 'geofencing';
-type Department = { id: string; name: string };
+/**
+ * Scheduling in the admin panel: facility-wide settings only. Per-roster settings (rest,
+ * min/max staff, ranks, targets, staff rules, templates…) belong in the scheduling app.
+ * Scheduling on/off is in Settings, under Facility.
+ */
+
+type Tab = 'locations' | 'clock-rules' | 'shift-types' | 'visibility' | 'leave-year';
 type Toast = { message: string; variant: 'success' | 'error' | 'info' };
 
-const TABS: Array<{ id: Tab; icon: string; label: string; sub: string; perDept: boolean }> = [
-    { id: 'roster-settings', icon: 'tune', label: 'Roster settings', sub: 'Defaults for every new roster', perDept: true },
-    { id: 'staff-rules', icon: 'person_pin_circle', label: 'Staff rules', sub: 'Rules for specific people', perDept: true },
-    { id: 'other-rosters', icon: 'visibility', label: 'Other rosters', sub: 'What staff can see across the facility', perDept: false },
-    { id: 'geofencing', icon: 'travel_explore', label: 'Geofencing', sub: 'Facility boundary for clock-in', perDept: false },
+const TABS: Array<{ id: Tab; icon: string; label: string; sub: string }> = [
+    { id: 'locations', icon: 'travel_explore', label: 'Clock-in locations', sub: 'Where staff can clock in' },
+    { id: 'clock-rules', icon: 'schedule', label: 'Clock-in rules', sub: 'Time zone, grace and auto clock-out' },
+    { id: 'shift-types', icon: 'view_timeline', label: 'Shift types', sub: 'Shift codes for the whole facility' },
+    { id: 'visibility', icon: 'visibility', label: 'Roster visibility', sub: 'What staff see of other departments' },
+    { id: 'leave-year', icon: 'beach_access', label: 'Leave year', sub: 'When staff can pick annual leave' },
 ];
-
-const DEPT_KEY = () => `helix-scheduling-dept:${getCachedClientFacilityId() || 'default'}`;
 
 function tabFromHash(): Tab {
     const h = window.location.hash.slice(1);
-    return (TABS.some(t => t.id === h) ? h : 'roster-settings') as Tab;
+    // Old links (#geofencing) open the locations tab.
+    if (h === 'geofencing') return 'locations';
+    return (TABS.some(t => t.id === h) ? h : 'locations') as Tab;
 }
 
 function listOf(raw: unknown, keys: string[]): Record<string, unknown>[] {
@@ -44,11 +48,10 @@ function listOf(raw: unknown, keys: string[]): Record<string, unknown>[] {
 }
 
 export default function SchedulingWorkspace() {
-    const [tab, setTab] = useState<Tab>('roster-settings');
-    const [departments, setDepartments] = useState<Department[]>([]);
-    const [deptId, setDeptId] = useState('');
-    const [deptState, setDeptState] = useState<'loading' | 'ready' | 'error'>('loading');
+    const [tab, setTab] = useState<Tab>('locations');
     const [people, setPeople] = useState<Person[]>([]);
+    /** True once the facility has scheduling turned off (from Settings, the sidebar's load, or a 403). */
+    const [schedulingOff, setSchedulingOff] = useState(false);
 
     const [toast, setToast] = useState<Toast | null>(null);
     const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -58,7 +61,15 @@ export default function SchedulingWorkspace() {
         toastTimer.current = setTimeout(() => setToast(null), 4000);
     }, []);
 
-    // The open tab lives in the URL hash (#staff-rules) so links and reloads keep it.
+    useEffect(() => {
+        const sync = () => setSchedulingOff(readCachedSchedulingEnabled() === false);
+        const onChange = (e: Event) => setSchedulingOff((e as CustomEvent<boolean>).detail === false);
+        sync();
+        window.addEventListener(FACILITY_SCHEDULING_EVENT, onChange);
+        return () => window.removeEventListener(FACILITY_SCHEDULING_EVENT, onChange);
+    }, []);
+
+    // The open tab lives in the URL hash (#shift-types) so links and reloads keep it.
     useEffect(() => {
         const sync = () => setTab(tabFromHash());
         sync();
@@ -70,26 +81,9 @@ export default function SchedulingWorkspace() {
         window.history.replaceState(null, '', `#${t}`);
     };
 
+    // Staff, for picking who sees every roster.
     useEffect(() => {
         let alive = true;
-        void (async () => {
-            try {
-                const res = await fetch(await appendFacilityIdForProxy(API_ENDPOINTS.DEPARTMENTS), { credentials: 'include' });
-                if (!res.ok) throw new Error(String(res.status));
-                const list = listOf(await res.json(), ['departments', 'items', 'data'])
-                    .filter(d => typeof d.id === 'string')
-                    .map(d => ({ id: d.id as string, name: String(d.name || 'Department') }))
-                    .sort((a, b) => a.name.localeCompare(b.name));
-                if (!alive) return;
-                setDepartments(list);
-                let saved = '';
-                try { saved = window.localStorage.getItem(DEPT_KEY()) || ''; } catch { /* storage blocked */ }
-                setDeptId(list.some(d => d.id === saved) ? saved : list[0]?.id || '');
-                setDeptState('ready');
-            } catch {
-                if (alive) setDeptState('error');
-            }
-        })();
         void fetchAllStaffPayload({ credentials: 'include' }).then(({ ok, data }) => {
             if (!alive || !ok) return;
             const list = listOf(data, ['items']).map(personFromStaff).filter((p): p is Person => !!p);
@@ -98,22 +92,27 @@ export default function SchedulingWorkspace() {
         return () => { alive = false; };
     }, []);
 
-    const pickDept = (id: string) => {
-        setDeptId(id);
-        try { window.localStorage.setItem(DEPT_KEY(), id); } catch { /* storage blocked */ }
-    };
-
     const current = TABS.find(t => t.id === tab)!;
-    const dept = departments.find(d => d.id === deptId);
 
     const body = () => {
-        if (tab === 'geofencing') return <FacilityGeofence embedded />;
-        if (tab === 'other-rosters') return <OtherRostersTab people={people} onNotify={notify} />;
-        if (deptState === 'loading') return <section className="settings-section ro-page"><Empty icon="hourglass_empty" title="Loading departments…" /></section>;
-        if (deptState === 'error') return <section className="settings-section ro-page"><Empty icon="cloud_off" title="Couldn’t load departments" text="Refresh the page to try again." /></section>;
-        if (!dept) return <section className="settings-section ro-page"><Empty icon="domain_add" title="No departments yet" text="Create a department first; rosters are made per department." /></section>;
-        const p = { departmentId: dept.id, departmentName: dept.name, people, onNotify: notify };
-        return tab === 'staff-rules' ? <StaffRulesTab key={dept.id} {...p} /> : <RosterSettingsTab key={dept.id} {...p} />;
+        if (schedulingOff) {
+            return (
+                <section className="settings-section ro-page">
+                    <Empty
+                        icon="event_busy"
+                        title={SCHEDULING_OFF_MESSAGE}
+                        text="Rosters, leave and attendance are kept. An admin can turn scheduling back on in Settings, under Facility."
+                    />
+                </section>
+            );
+        }
+        switch (tab) {
+            case 'locations': return <FacilityGeofence embedded />;
+            case 'clock-rules': return <ClockRulesTab onNotify={notify} onOpenLocations={() => go('locations')} />;
+            case 'shift-types': return <ShiftTypesTab onNotify={notify} />;
+            case 'visibility': return <RosterVisibilityTab people={people} onNotify={notify} />;
+            case 'leave-year': return <LeaveYearTab onNotify={notify} />;
+        }
     };
 
     return (
@@ -124,24 +123,9 @@ export default function SchedulingWorkspace() {
                 </MacVibrancyToastPortal>
             )}
             <div className="app-main">
-                <TopBar
-                    title="Scheduling"
-                    subtitle={current.sub}
-                    actions={current.perDept && departments.length > 0 ? (
-                        <div className="ro-deptpick" aria-label="Department">
-                            <CustomSelect
-                                value={deptId}
-                                onChange={pickDept}
-                                options={departments.map(d => ({ value: d.id, label: d.name }))}
-                                searchPlaceholder="Search departments…"
-                                dropdownMinWidth={300}
-                                maxH={340}
-                            />
-                        </div>
-                    ) : undefined}
-                />
+                <TopBar title="Scheduling" subtitle={current.sub} />
 
-                <div className="ro-tabs" role="tablist" aria-label="Scheduling sections">
+                <div className="ro-tabs" role="tablist" aria-label="Scheduling settings">
                     {TABS.map(t => (
                         <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`ro-tab${tab === t.id ? ' is-on' : ''}`} onClick={() => go(t.id)}>
                             <Icon name={t.icon} size={16} />{t.label}
@@ -149,7 +133,7 @@ export default function SchedulingWorkspace() {
                     ))}
                 </div>
 
-                {tab === 'geofencing' ? (
+                {tab === 'locations' && !schedulingOff ? (
                     <main className="sc-main sc-main--fill gx-page">{body()}</main>
                 ) : (
                     <main className="ro-main">{body()}</main>
