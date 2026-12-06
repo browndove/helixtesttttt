@@ -15,6 +15,7 @@ import { MacVibrancyToast, MacVibrancyToastPortal } from '@/components/MacVibran
 import { readCachedJson, writeCachedJson } from '@/lib/getJsonCache';
 import { API_ENDPOINTS } from '@/lib/config';
 import { appendFacilityIdForProxy } from '@/lib/facility-client';
+import './departments/add-unit.css';
 import { FACILITY_PRODUCT_EVENT, readCachedFacilityProduct, type FacilityProduct } from '@/lib/facility-product';
 import {
     GENDER_RESTRICTIONS,
@@ -112,6 +113,11 @@ type Department = {
     number_of_floors: number;
     floors: FloorItem[];
     wards: WardItem[];
+};
+
+/** Dropdown trigger style for the add unit/workstation form (matches .au inputs). */
+const AU_SELECT_STYLE: React.CSSProperties = {
+    width: '100%', height: 40, fontSize: 13, borderRadius: 10, borderColor: '#dfe3ea', background: '#fff',
 };
 
 /**
@@ -1200,7 +1206,7 @@ export default function DepartmentsManagement() {
             <div className="app-main" style={departmentsAppMainStyle}>
                 <TopBar title="Departments" subtitle="Manage departments for this facility" />
 
-                <main style={{
+                <main className="dept-main" style={{
                     flex: 1,
                     minHeight: 0,
                     display: 'flex',
@@ -1211,7 +1217,7 @@ export default function DepartmentsManagement() {
                 }}
                 >
                     <div
-                        className="fade-in card"
+                        className="fade-in card dept-card"
                         style={{
                             flex: 1,
                             minHeight: 0,
@@ -1576,6 +1582,7 @@ export default function DepartmentsManagement() {
                             </section>
                         </div>
                         <div
+                            className="dept-units-grid"
                             style={{
                                 flex: 1,
                                 minHeight: 0,
@@ -1656,302 +1663,319 @@ export default function DepartmentsManagement() {
                                 )}
                             </aside>
 
-                            <section style={{ minHeight: 0, overflow: 'auto', padding: '20px 24px 24px', minWidth: 0, background: 'var(--surface-card)', display: 'flex', flexDirection: 'column' }}>
+                            <section className="dept-units-pane" style={{ minHeight: 0, overflow: 'auto', padding: '20px 24px 24px', minWidth: 0, background: showAddUnit ? '#f6f8fb' : 'var(--surface-card)', display: 'flex', flexDirection: 'column' }}>
                                 {showAddUnit ? (
-                                    <div className="fade-in" style={{ flex: '1 0 auto', display: 'flex', flexDirection: 'column' }}>
-                                        <h2 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 16px', color: 'var(--text-primary)', letterSpacing: '-0.02em', flexShrink: 0 }}>Add unit/workstation</h2>
-                                        <div className="card" style={{ flex: '1 0 auto', display: 'flex', flexDirection: 'column', gap: 20, padding: '18px 20px', margin: 0, width: '100%', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
-                                            {!schedulingOnly && (
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 8, display: 'block' }}>Does this unit/workstation have inpatient beds? *</span>
-                                                    <div role="radiogroup" aria-label="Has inpatient beds" style={{ display: 'flex', gap: 8 }}>
-                                                        {([true, false] as const).map(value => (
-                                                            <button
-                                                                key={String(value)}
-                                                                type="button"
-                                                                role="radio"
-                                                                aria-checked={newUnitHasInpatientBeds === value}
-                                                                className={`btn btn-sm ${newUnitHasInpatientBeds === value ? 'btn-primary' : 'btn-secondary'}`}
-                                                                onClick={() => setNewUnitHasInpatientBeds(value)}
-                                                                style={{ minWidth: 72 }}
-                                                            >
-                                                                {value ? 'Yes' : 'No'}
-                                                            </button>
-                                                        ))}
+                                    <div className="au fade-in">
+                                        <div className="au-inner">
+                                        <div className="au-head">
+                                            <span className="au-head__icon"><span className="material-icons-round" style={{ fontSize: 22 }}>add_business</span></span>
+                                            <div>
+                                                <h2>Add unit/workstation</h2>
+                                                <p>{schedulingOnly ? 'Add a workstation that staff rosters can be built for.' : 'Add a ward with inpatient beds, or a workstation that only needs staff rosters.'}</p>
+                                            </div>
+                                        </div>
+
+                                        {!schedulingOnly && (
+                                            <div className="au-step" data-done={newUnitBedsAnswer !== null || undefined}>
+                                                <span className="au-step__dot" aria-hidden>{newUnitBedsAnswer !== null ? <span className="material-icons-round" style={{ fontSize: 15 }}>check</span> : 1}</span>
+                                                <div className="au-step__body">
+                                                <p className="au-q" id="au-beds-q">Does this unit/workstation have inpatient beds?</p>
+                                                <div className="au-choices" role="radiogroup" aria-labelledby="au-beds-q">
+                                                    {([
+                                                        { value: true, icon: 'bed', title: 'Yes, it has inpatient beds', desc: 'A ward or unit. Shows in bed management and gets staff rosters.' },
+                                                        { value: false, icon: 'badge', title: 'No, workstation only', desc: 'OPD, lab, pharmacy and similar. Used for staff rosters only.' },
+                                                    ] as const).map(choice => (
+                                                        <button
+                                                            key={String(choice.value)}
+                                                            type="button"
+                                                            role="radio"
+                                                            aria-checked={newUnitHasInpatientBeds === choice.value}
+                                                            className="au-choice"
+                                                            onClick={() => setNewUnitHasInpatientBeds(choice.value)}
+                                                        >
+                                                            <span className="au-choice__icon"><span className="material-icons-round" style={{ fontSize: 20 }}>{choice.icon}</span></span>
+                                                            <span style={{ paddingRight: 22 }}>
+                                                                <span className="au-choice__title">{choice.title}</span>
+                                                                <span className="au-choice__desc">{choice.desc}</span>
+                                                            </span>
+                                                            <span className="au-choice__check" aria-hidden>
+                                                                {newUnitHasInpatientBeds === choice.value && <span className="material-icons-round" style={{ fontSize: 13 }}>check</span>}
+                                                            </span>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {newUnitBedsAnswer === true && (
+                                            <div className="au-step" data-done={(!!newUnitName.trim() && !!newUnitBuilding.trim() && !!newUnitFloor.trim()) || undefined}>
+                                            <span className="au-step__dot" aria-hidden>{newUnitName.trim() && newUnitBuilding.trim() && newUnitFloor.trim() ? <span className="material-icons-round" style={{ fontSize: 15 }}>check</span> : 2}</span>
+                                            <section className="au-card au-step__body">
+                                                <div className="au-card__head">
+                                                    <span className="au-card__chip"><span className="material-icons-round" style={{ fontSize: 17 }}>local_hospital</span></span>
+                                                    <div>
+                                                        <h3 className="au-card__title">Unit/ward information</h3>
+                                                        <p className="au-card__desc">Where the unit is and how it shows in bed management.</p>
                                                     </div>
-                                                    <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '6px 0 0', lineHeight: 1.4 }}>
-                                                        Units with beds appear in bed management. Workstations without beds are only used for staff rosters.
-                                                    </p>
                                                 </div>
-                                            )}
-                                            {newUnitBedsAnswer === true && (
-                                            <section style={{ display: 'flex', flexDirection: 'column' }}>
-                                            <div style={{ marginBottom: 12 }}>
-                                                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>Unit/ward information</div>
-                                                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>For bed management.</div>
-                                            </div>
-                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16, flexShrink: 0 }}>
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 6, display: 'block' }}>Building / block *</span>
-                                                    <CustomSelect
-                                                        value={newUnitBuilding}
-                                                        onChange={next => {
-                                                            const match = savedBuildings.find(block => block.id === next || block.name.trim().toLowerCase() === next.trim().toLowerCase());
-                                                            setNewUnitBuilding(match ? match.id : next);
-                                                            setNewUnitFloor('');
-                                                        }}
-                                                        options={(() => {
-                                                            const listed = savedBuildings.map(block => ({ label: block.name, value: block.id }));
-                                                            const typed = newUnitBuilding.trim();
-                                                            if (typed && !savedBuildings.some(block => block.id === typed || block.name.trim().toLowerCase() === typed.toLowerCase())) {
-                                                                return [{ label: typed, value: typed }, ...listed];
-                                                            }
-                                                            return listed;
-                                                        })()}
-                                                        placeholder="Select a building"
-                                                        allowCustom
-                                                        customEntryTitle="Custom building"
-                                                        customEntryHint="Not listed? Type here, then Enter."
-                                                        customPlaceholder="Type building — Enter"
-                                                        style={{ width: '100%', height: 40, fontSize: 13 }}
-                                                        maxH={280}
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 6, display: 'block' }}>Floor *</span>
-                                                    <CustomSelect
-                                                        value={newUnitFloor}
-                                                        onChange={setNewUnitFloor}
-                                                        options={buildingFloorOptions}
-                                                        placeholder={newUnitBuilding.trim() ? 'Select a floor' : 'Select a building first'}
-                                                        disabled={!newUnitBuilding.trim()}
-                                                        allowCustom
-                                                        customEntryTitle="Custom floor"
-                                                        customEntryHint="Not listed? Type here, then Enter."
-                                                        customPlaceholder="Type floor — Enter"
-                                                        style={{ width: '100%', height: 40, fontSize: 13 }}
-                                                        maxH={280}
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
-                                                        <label className="label" htmlFor="new-unit-name" style={{ marginBottom: 0 }}>Name *</label>
-                                                        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }} id="unit-name-limit-hint">
-                                                            {newUnitName.length}/{DEPARTMENT_NAME_MAX_LENGTH}
-                                                        </span>
+                                                <div className="au-card__body au-grid">
+                                                    <div className="au-field">
+                                                        <label className="au-label" htmlFor="new-unit-name">
+                                                            <span>Name<em>*</em></span>
+                                                            <small>{newUnitName.length}/{DEPARTMENT_NAME_MAX_LENGTH}</small>
+                                                        </label>
+                                                        <input
+                                                            id="new-unit-name"
+                                                            className="input"
+                                                            placeholder="e.g. Labour & Delivery Unit"
+                                                            value={newUnitName}
+                                                            maxLength={DEPARTMENT_NAME_MAX_LENGTH}
+                                                            onChange={e => setNewUnitName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
+                                                        />
                                                     </div>
-                                                    <input
-                                                        id="new-unit-name"
-                                                        className="input"
-                                                        placeholder="e.g. Labour & Delivery Unit"
-                                                        value={newUnitName}
-                                                        maxLength={DEPARTMENT_NAME_MAX_LENGTH}
-                                                        onChange={e => setNewUnitName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
-                                                        onKeyDown={e => e.key === 'Enter' && !e.shiftKey && addUnit()}
-                                                        style={{ fontSize: 13, boxSizing: 'border-box', width: '100%' }}
-                                                        aria-describedby="unit-name-limit-hint"
-                                                    />
+                                                    <div className="au-field">
+                                                        <label className="au-label" htmlFor="new-unit-code"><span>Unit code <span className="au-optional">(optional)</span></span></label>
+                                                        <input
+                                                            id="new-unit-code"
+                                                            className="input"
+                                                            placeholder="e.g. LDU"
+                                                            value={newUnitCode}
+                                                            onChange={e => setNewUnitCode(e.target.value)}
+                                                        />
+                                                    </div>
+                                                    <div className="au-field">
+                                                        <span className="au-label"><span>Building / block<em>*</em></span></span>
+                                                        <CustomSelect
+                                                            value={newUnitBuilding}
+                                                            onChange={next => {
+                                                                const match = savedBuildings.find(block => block.id === next || block.name.trim().toLowerCase() === next.trim().toLowerCase());
+                                                                setNewUnitBuilding(match ? match.id : next);
+                                                                setNewUnitFloor('');
+                                                            }}
+                                                            options={(() => {
+                                                                const listed = savedBuildings.map(block => ({ label: block.name, value: block.id }));
+                                                                const typed = newUnitBuilding.trim();
+                                                                if (typed && !savedBuildings.some(block => block.id === typed || block.name.trim().toLowerCase() === typed.toLowerCase())) {
+                                                                    return [{ label: typed, value: typed }, ...listed];
+                                                                }
+                                                                return listed;
+                                                            })()}
+                                                            placeholder="Select a building"
+                                                            allowCustom
+                                                            customEntryTitle="Custom building"
+                                                            customEntryHint="Not listed? Type here, then Enter."
+                                                            customPlaceholder="Type building — Enter"
+                                                            style={AU_SELECT_STYLE}
+                                                            maxH={280}
+                                                        />
+                                                    </div>
+                                                    <div className="au-field">
+                                                        <span className="au-label"><span>Floor<em>*</em></span></span>
+                                                        <CustomSelect
+                                                            value={newUnitFloor}
+                                                            onChange={setNewUnitFloor}
+                                                            options={buildingFloorOptions}
+                                                            placeholder={newUnitBuilding.trim() ? 'Select a floor' : 'Select a building first'}
+                                                            disabled={!newUnitBuilding.trim()}
+                                                            allowCustom
+                                                            customEntryTitle="Custom floor"
+                                                            customEntryHint="Not listed? Type here, then Enter."
+                                                            customPlaceholder="Type floor — Enter"
+                                                            style={AU_SELECT_STYLE}
+                                                            maxH={280}
+                                                        />
+                                                    </div>
+                                                    <div className="au-field">
+                                                        <span className="au-label"><span>Unit type <span className="au-optional">(optional)</span></span></span>
+                                                        <CustomSelect
+                                                            value={newUnitType}
+                                                            onChange={setNewUnitType}
+                                                            options={unitTypeOptions(newUnitType)}
+                                                            placeholder="Select a type"
+                                                            allowCustom
+                                                            customEntryTitle="Custom type"
+                                                            customEntryHint="Not listed? Type here, then Enter."
+                                                            customPlaceholder="Type a type — Enter"
+                                                            style={AU_SELECT_STYLE}
+                                                            maxH={280}
+                                                        />
+                                                    </div>
+                                                    <div className="au-field">
+                                                        <span className="au-label"><span>Gender restriction <span className="au-optional">(optional)</span></span></span>
+                                                        <CustomSelect
+                                                            value={newUnitGender}
+                                                            onChange={value => {
+                                                                const choices = GENDER_RESTRICTIONS.map(item => ({ label: genderLabel(item), value: item }));
+                                                                const match = matchedOption(value, choices);
+                                                                setNewUnitGender(match ? match.value : value);
+                                                            }}
+                                                            options={withTypedOption(
+                                                                GENDER_RESTRICTIONS.map(value => ({ label: genderLabel(value), value })),
+                                                                newUnitGender,
+                                                            )}
+                                                            placeholder="Any"
+                                                            allowCustom
+                                                            customEntryTitle="Custom gender"
+                                                            customEntryHint="Not listed? Type here, then Enter."
+                                                            customPlaceholder="Type gender — Enter"
+                                                            style={AU_SELECT_STYLE}
+                                                            maxH={240}
+                                                        />
+                                                    </div>
+                                                    <div className="au-field au-span">
+                                                        <label className="au-label" htmlFor="new-unit-desc">
+                                                            <span>Description <span className="au-optional">(optional)</span></span>
+                                                            <small>{newUnitDescription.length}/{UNIT_DESCRIPTION_MAX_LENGTH}</small>
+                                                        </label>
+                                                        <textarea
+                                                            id="new-unit-desc"
+                                                            className="input"
+                                                            placeholder="What this unit is for, anything staff should know"
+                                                            value={newUnitDescription}
+                                                            maxLength={UNIT_DESCRIPTION_MAX_LENGTH}
+                                                            onChange={e => setNewUnitDescription(e.target.value.slice(0, UNIT_DESCRIPTION_MAX_LENGTH))}
+                                                        />
+                                                    </div>
                                                 </div>
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 6, display: 'block' }}>Unit code</span>
-                                                    <input
-                                                        className="input"
-                                                        placeholder="Optional"
-                                                        value={newUnitCode}
-                                                        onChange={e => setNewUnitCode(e.target.value)}
-                                                        style={{ fontSize: 13, boxSizing: 'border-box', width: '100%' }}
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 6, display: 'block' }}>Unit type</span>
-                                                    <CustomSelect
-                                                        value={newUnitType}
-                                                        onChange={setNewUnitType}
-                                                        options={unitTypeOptions(newUnitType)}
-                                                        placeholder="Select a type"
-                                                        allowCustom
-                                                        customEntryTitle="Custom type"
-                                                        customEntryHint="Not listed? Type here, then Enter."
-                                                        customPlaceholder="Type a type — Enter"
-                                                        style={{ width: '100%', height: 40, fontSize: 13 }}
-                                                        maxH={280}
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 6, display: 'block' }}>Gender restriction</span>
-                                                    <CustomSelect
-                                                        value={newUnitGender}
-                                                        onChange={value => {
-                                                            const choices = GENDER_RESTRICTIONS.map(item => ({ label: genderLabel(item), value: item }));
-                                                            const match = matchedOption(value, choices);
-                                                            setNewUnitGender(match ? match.value : value);
-                                                        }}
-                                                        options={withTypedOption(
-                                                            GENDER_RESTRICTIONS.map(value => ({ label: genderLabel(value), value })),
-                                                            newUnitGender,
-                                                        )}
-                                                        placeholder="Select"
-                                                        allowCustom
-                                                        customEntryTitle="Custom gender"
-                                                        customEntryHint="Not listed? Type here, then Enter."
-                                                        customPlaceholder="Type gender — Enter"
-                                                        style={{ width: '100%', height: 40, fontSize: 13 }}
-                                                        maxH={240}
-                                                    />
-                                                </div>
-                                            </div>
-                                            <div style={{ display: 'flex', flexDirection: 'column', marginTop: 16 }}>
-                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6, flexShrink: 0 }}>
-                                                    <label className="label" htmlFor="new-unit-desc" style={{ marginBottom: 0 }}>Description</label>
-                                                    <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                                                        {newUnitDescription.length}/{UNIT_DESCRIPTION_MAX_LENGTH}
-                                                    </span>
-                                                </div>
-                                                <textarea
-                                                    id="new-unit-desc"
-                                                    className="input"
-                                                    value={newUnitDescription}
-                                                    maxLength={UNIT_DESCRIPTION_MAX_LENGTH}
-                                                    onChange={e => setNewUnitDescription(e.target.value.slice(0, UNIT_DESCRIPTION_MAX_LENGTH))}
-                                                    style={{
-                                                        fontSize: 13,
-                                                        minHeight: 96,
-                                                        resize: 'vertical',
-                                                        boxSizing: 'border-box',
-                                                        width: '100%',
-                                                        maxWidth: '100%',
-                                                        minWidth: 0,
-                                                        overflowWrap: 'anywhere',
-                                                        wordBreak: 'break-word',
-                                                    }}
-                                                />
-                                            </div>
                                             </section>
-                                            )}
-                                            {newUnitBedsAnswer !== null && (
-                                                <section style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingTop: newUnitBedsAnswer ? 18 : 0, borderTop: newUnitBedsAnswer ? '1px solid var(--border-subtle)' : 'none' }}>
+                                            </div>
+                                        )}
+
+                                        {newUnitBedsAnswer !== null && (
+                                            <div className="au-step au-step--last" data-done={(newUnitRosterReady && !!newUnitName.trim()) || undefined}>
+                                            <span className="au-step__dot" aria-hidden>{newUnitRosterReady && newUnitName.trim() ? <span className="material-icons-round" style={{ fontSize: 15 }}>check</span> : (schedulingOnly ? 1 : newUnitBedsAnswer ? 3 : 2)}</span>
+                                            <section className="au-card au-step__body">
+                                                <div className="au-card__head">
+                                                    <span className="au-card__chip"><span className="material-icons-round" style={{ fontSize: 17 }}>groups</span></span>
                                                     <div>
-                                                        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>Workstation information</div>
-                                                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>For staff rosters.</div>
+                                                        <h3 className="au-card__title">Workstation information</h3>
+                                                        <p className="au-card__desc">How staff rosters are set up here.</p>
                                                     </div>
-                                                    {newUnitBedsAnswer ? (
-                                                        <div>
-                                                            <span className="label" style={{ marginBottom: 4, display: 'block' }}>Unit/ward/department name</span>
-                                                            <div style={{ fontSize: 13, color: newUnitName.trim() ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                                                                {newUnitName.trim() || 'Uses the name above'}
+                                                </div>
+                                                <div className="au-card__body">
+                                                    {!newUnitBedsAnswer && (
+                                                        <>
+                                                            <div className="au-field" style={{ maxWidth: 440 }}>
+                                                                <label className="au-label" htmlFor="new-workstation-name">
+                                                                    <span>Unit/ward/department name<em>*</em></span>
+                                                                    <small>{newUnitName.length}/{DEPARTMENT_NAME_MAX_LENGTH}</small>
+                                                                </label>
+                                                                <input
+                                                                    id="new-workstation-name"
+                                                                    className="input"
+                                                                    placeholder="e.g. OPD, Laboratory, Pharmacy"
+                                                                    value={newUnitName}
+                                                                    maxLength={DEPARTMENT_NAME_MAX_LENGTH}
+                                                                    onChange={e => setNewUnitName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
+                                                                />
                                                             </div>
-                                                        </div>
-                                                    ) : (
-                                                        <div style={{ maxWidth: 420 }}>
-                                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
-                                                                <label className="label" htmlFor="new-workstation-name" style={{ marginBottom: 0 }}>Unit/ward/department name *</label>
-                                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                                                                    {newUnitName.length}/{DEPARTMENT_NAME_MAX_LENGTH}
-                                                                </span>
-                                                            </div>
-                                                            <input
-                                                                id="new-workstation-name"
-                                                                className="input"
-                                                                placeholder="e.g. OPD, Laboratory, Pharmacy"
-                                                                value={newUnitName}
-                                                                maxLength={DEPARTMENT_NAME_MAX_LENGTH}
-                                                                onChange={e => setNewUnitName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
-                                                                style={{ fontSize: 13, boxSizing: 'border-box', width: '100%' }}
-                                                            />
-                                                        </div>
+                                                            <hr className="au-divider" />
+                                                        </>
                                                     )}
-                                                    <div>
-                                                        <span className="label" style={{ marginBottom: 8, display: 'block' }}>
-                                                            Does each room/cubicle/office here need its own separate staff roster? *
-                                                        </span>
-                                                        <div role="radiogroup" aria-label="Separate roster per room" style={{ display: 'flex', gap: 8 }}>
+                                                    <div className="au-row">
+                                                        <div>
+                                                            <div className="au-row__label" id="au-rosters-q">Does each room, cubicle or office need its own staff roster?</div>
+                                                            <div className="au-row__desc">Choose Yes if, for example, Consulting Room 1 and Room 2 are staffed separately.</div>
+                                                        </div>
+                                                        <div className="settings-pill-group" role="radiogroup" aria-labelledby="au-rosters-q" style={{ flexShrink: 0 }}>
                                                             {([true, false] as const).map(value => (
                                                                 <button
                                                                     key={String(value)}
                                                                     type="button"
                                                                     role="radio"
                                                                     aria-checked={newUnitSeparateRosters === value}
-                                                                    className={`btn btn-sm ${newUnitSeparateRosters === value ? 'btn-primary' : 'btn-secondary'}`}
+                                                                    className={`settings-pill${newUnitSeparateRosters === value ? ' active' : ''}`}
                                                                     onClick={() => setNewUnitSeparateRosters(value)}
-                                                                    style={{ minWidth: 72 }}
+                                                                    style={{ minWidth: 56 }}
                                                                 >
                                                                     {value ? 'Yes' : 'No'}
                                                                 </button>
                                                             ))}
                                                         </div>
-                                                        {newUnitSeparateRosters === false && (
-                                                            <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '6px 0 0' }}>One roster covers the whole unit. No rooms needed.</p>
-                                                        )}
                                                     </div>
+                                                    {newUnitSeparateRosters === false && (
+                                                        <p className="au-note">
+                                                            <span className="material-icons-round" style={{ fontSize: 16 }}>check_circle</span>
+                                                            One roster covers the whole {newUnitBedsAnswer ? 'unit' : 'workstation'}. No rooms needed.
+                                                        </p>
+                                                    )}
                                                     {newUnitSeparateRosters === true && (
-                                                        <div style={{ maxWidth: 420 }}>
-                                                            <span className="label" style={{ marginBottom: 6, display: 'block' }}>Rooms / offices / cubicles *</span>
-                                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                                                {newUnitRosterRooms.map((room, index) => (
-                                                                    <div key={index} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                                                                        <input
-                                                                            className="input"
-                                                                            placeholder={`e.g. Room ${index + 1}`}
-                                                                            value={room}
-                                                                            aria-label={`Room ${index + 1} name or number`}
-                                                                            data-roster-room={index}
-                                                                            maxLength={DEPARTMENT_NAME_MAX_LENGTH}
-                                                                            onChange={e => {
-                                                                                const next = e.target.value;
-                                                                                setNewUnitRosterRooms(prev => prev.map((item, i) => (i === index ? next : item)));
-                                                                            }}
-                                                                            onKeyDown={e => {
-                                                                                if (e.key === 'Enter' && room.trim()) {
-                                                                                    e.preventDefault();
-                                                                                    addRosterRoomRow(index);
-                                                                                }
-                                                                            }}
-                                                                            style={{ fontSize: 13, boxSizing: 'border-box', flex: 1, minWidth: 0 }}
-                                                                        />
-                                                                        <button
-                                                                            type="button"
-                                                                            className="btn btn-ghost btn-sm"
-                                                                            aria-label={`Remove room ${index + 1}`}
-                                                                            disabled={newUnitRosterRooms.length === 1}
-                                                                            onClick={() => setNewUnitRosterRooms(prev => prev.filter((_, i) => i !== index))}
-                                                                            style={{ flexShrink: 0, padding: '0 8px' }}
-                                                                        >
-                                                                            <span className="material-icons-round" style={{ fontSize: 16 }}>close</span>
-                                                                        </button>
-                                                                    </div>
-                                                                ))}
-                                                            </div>
-                                                            <button
-                                                                type="button"
-                                                                className="btn btn-ghost btn-sm"
-                                                                onClick={() => addRosterRoomRow()}
-                                                                style={{ marginTop: 8 }}
-                                                            >
-                                                                <span className="material-icons-round" style={{ fontSize: 14 }}>add</span>
+                                                        <div className="au-rooms">
+                                                            {newUnitRosterRooms.map((room, index) => (
+                                                                <div className="au-room" key={index}>
+                                                                    <span className="au-room__num" aria-hidden>{index + 1}</span>
+                                                                    <input
+                                                                        className="input"
+                                                                        placeholder="Name or number"
+                                                                        value={room}
+                                                                        aria-label={`Room ${index + 1} name or number`}
+                                                                        data-roster-room={index}
+                                                                        maxLength={DEPARTMENT_NAME_MAX_LENGTH}
+                                                                        onChange={e => {
+                                                                            const next = e.target.value;
+                                                                            setNewUnitRosterRooms(prev => prev.map((item, i) => (i === index ? next : item)));
+                                                                        }}
+                                                                        onKeyDown={e => {
+                                                                            if (e.key === 'Enter' && room.trim()) {
+                                                                                e.preventDefault();
+                                                                                addRosterRoomRow(index);
+                                                                            }
+                                                                        }}
+                                                                    />
+                                                                    <button
+                                                                        type="button"
+                                                                        className="au-room__remove"
+                                                                        aria-label={`Remove room ${index + 1}`}
+                                                                        disabled={newUnitRosterRooms.length === 1}
+                                                                        onClick={() => setNewUnitRosterRooms(prev => prev.filter((_, i) => i !== index))}
+                                                                    >
+                                                                        <span className="material-icons-round" style={{ fontSize: 16 }}>close</span>
+                                                                    </button>
+                                                                </div>
+                                                            ))}
+                                                            <button type="button" className="au-add-room" onClick={() => addRosterRoomRow()}>
+                                                                <span className="material-icons-round" style={{ fontSize: 16 }}>add</span>
                                                                 Add room
                                                             </button>
                                                         </div>
                                                     )}
-                                                </section>
-                                            )}
-                                            <div style={{ flex: 1 }} />
-                                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexShrink: 0 }}>
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-ghost btn-sm"
-                                                    onClick={() => { resetNewUnitForm(); setShowAddUnit(false); }}
-                                                    disabled={addingUnit}
-                                                >
-                                                    Cancel
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-primary btn-sm"
-                                                    onClick={addUnit}
-                                                    disabled={!newUnitReady || addingUnit}
-                                                >
-                                                    {addingUnit ? 'Adding…' : 'Add unit/workstation'}
-                                                </button>
+                                                </div>
+                                            </section>
+                                            </div>
+                                        )}
+                                        </div>
+
+                                        <div className="au-foot">
+                                            <div className="au-foot__inner">
+                                            <span className="au-foot__hint">
+                                                {newUnitReady ? (
+                                                    <>
+                                                        <span className="material-icons-round" style={{ fontSize: 16, color: 'var(--success)' }}>check_circle</span>
+                                                        <span>
+                                                            <strong>{newUnitName.trim()}</strong>
+                                                            {' · '}{newUnitBedsAnswer ? 'Unit with beds' : 'Workstation'}
+                                                            {' · '}{newUnitSeparateRosters ? `${newUnitRoomNames.length} roster room${newUnitRoomNames.length === 1 ? '' : 's'}` : 'Single roster'}
+                                                        </span>
+                                                    </>
+                                                ) : newUnitBedsAnswer === null ? 'Choose whether it has inpatient beds to continue.' : 'Fill in the required fields (*) to continue.'}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="btn btn-secondary"
+                                                onClick={() => { resetNewUnitForm(); setShowAddUnit(false); }}
+                                                disabled={addingUnit}
+                                            >
+                                                Cancel
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="btn btn-primary"
+                                                onClick={addUnit}
+                                                disabled={!newUnitReady || addingUnit}
+                                            >
+                                                {addingUnit ? 'Adding…' : newUnitBedsAnswer === false ? 'Add workstation' : 'Add unit'}
+                                            </button>
                                             </div>
                                         </div>
                                     </div>

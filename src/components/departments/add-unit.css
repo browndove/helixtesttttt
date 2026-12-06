@@ -1,0 +1,574 @@
+/* Add unit/workstation form (Departments → Unit/workstation). Plain Helix UI, no glass. */
+
+.au {
+  --au-line: #dfe3ea;
+  --au-tint: #eef3f9;
+  --au-ring: rgba(30, 58, 95, 0.12);
+  --au-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 2px 6px rgba(16, 24, 40, 0.04);
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  width: 100%;
+}
+
+.au-inner {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 8px 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+/* Header */
+.au-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.au-head__icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--helix-primary);
+  color: #fff;
+  box-shadow: 0 4px 10px rgba(30, 58, 95, 0.18);
+}
+
+.au-head h2 {
+  font-size: 21px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+
+.au-head p {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* Numbered steps with a connecting rail */
+.au-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.au-step::before {
+  content: '';
+  position: absolute;
+  left: 13.5px;
+  top: 34px;
+  bottom: -22px;
+  width: 1px;
+  background: var(--au-line);
+}
+
+.au-step--last::before {
+  display: none;
+}
+
+.au-step__dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: #fff;
+  border: 1px solid var(--au-line);
+  position: relative;
+  z-index: 1;
+  margin-top: 2px;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+
+.au-step[data-done] .au-step__dot {
+  background: var(--helix-primary);
+  border-color: var(--helix-primary);
+  color: #fff;
+}
+
+.au-step__body {
+  min-width: 0;
+}
+
+/* Beds question */
+.au-q {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-primary);
+  margin: 6px 0 12px;
+  letter-spacing: -0.01em;
+}
+
+.au-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.au-choice {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px;
+  text-align: left;
+  font-family: inherit;
+  background: #fff;
+  border: 1px solid var(--au-line);
+  border-radius: 14px;
+  box-shadow: var(--au-shadow);
+  cursor: pointer;
+  transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s;
+}
+
+.au-choice:hover {
+  border-color: #c9d0da;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(16, 24, 40, 0.07);
+}
+
+.au-choice:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--au-ring);
+}
+
+.au-choice[aria-checked='true'] {
+  border-color: var(--helix-primary);
+  box-shadow: 0 0 0 3px var(--au-ring), 0 4px 14px rgba(30, 58, 95, 0.08);
+  transform: none;
+}
+
+.au-choice__icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--au-tint);
+  color: var(--helix-primary);
+  transition: background 0.18s, color 0.18s;
+}
+
+.au-choice[aria-checked='true'] .au-choice__icon {
+  background: var(--helix-primary);
+  color: #fff;
+}
+
+.au-choice__title {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  margin-top: 2px;
+}
+
+.au-choice__desc {
+  display: block;
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.au-choice__check {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid #c9d0da;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  transition: background 0.18s, border-color 0.18s;
+}
+
+.au-choice[aria-checked='true'] .au-choice__check {
+  border-color: var(--helix-primary);
+  background: var(--helix-primary);
+}
+
+/* Section cards */
+.au-card {
+  background: #fff;
+  border: 1px solid var(--au-line);
+  border-radius: 14px;
+  box-shadow: var(--au-shadow);
+  overflow: hidden;
+}
+
+.au-card__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.au-card__chip {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--au-tint);
+  color: var(--helix-primary);
+}
+
+.au-card__title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-primary);
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.au-card__desc {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin: 2px 0 0;
+}
+
+.au-card__body {
+  padding: 18px 20px 20px;
+}
+
+/* Fields */
+.au-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 18px;
+}
+
+.au-span {
+  grid-column: 1 / -1;
+}
+
+.au-field {
+  min-width: 0;
+}
+
+.au-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.au-label em {
+  font-style: normal;
+  color: var(--critical);
+  margin-left: 2px;
+}
+
+.au-label small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-disabled);
+  font-variant-numeric: tabular-nums;
+}
+
+.au-optional {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.au .input {
+  height: 40px;
+  font-size: 13px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border-color: var(--au-line);
+  background: #fff;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.au .input:hover {
+  border-color: #c9d0da;
+}
+
+.au .input:focus {
+  border-color: var(--helix-primary);
+  box-shadow: 0 0 0 3px var(--au-ring);
+}
+
+.au textarea.input {
+  height: auto;
+  min-height: 92px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+/* Roster question row */
+.au-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.au-row__label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.au-row__desc {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.au .settings-pill-group {
+  border-radius: 10px;
+  padding: 3px;
+}
+
+.au .settings-pill {
+  border-radius: 8px;
+  padding: 7px 16px;
+}
+
+.au-divider {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 18px 0;
+}
+
+/* Rooms */
+.au-rooms {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.au-room {
+  position: relative;
+}
+
+.au-room .input {
+  padding-left: 42px;
+  padding-right: 38px;
+}
+
+.au-room__num {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--helix-primary);
+  background: var(--au-tint);
+  pointer-events: none;
+}
+
+.au-room__remove {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.au-room__remove:hover:not(:disabled) {
+  background: var(--critical-bg);
+  color: var(--critical);
+}
+
+.au-room__remove:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.au-add-room {
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed #c9d0da;
+  border-radius: 10px;
+  background: #fbfcfd;
+  color: var(--helix-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.au-add-room:hover {
+  background: var(--au-tint);
+  border-color: var(--helix-primary);
+}
+
+.au-note {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--success-bg);
+  font-size: 12.5px;
+  color: var(--success);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Footer pinned to the bottom of the scrolling pane */
+.au-foot {
+  position: sticky;
+  bottom: -24px;
+  margin: auto -24px -24px;
+  padding: 12px 24px;
+  background: rgba(255, 255, 255, 0.97);
+  border-top: 1px solid var(--au-line);
+  box-shadow: 0 -4px 16px rgba(16, 24, 40, 0.05);
+  z-index: 2;
+}
+
+.au-foot__inner {
+  max-width: 880px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+}
+
+.au-foot .btn {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.au-foot .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.au-foot__hint {
+  margin-right: auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.au-foot__hint strong {
+  color: var(--text-primary);
+  font-weight: 650;
+}
+
+/* Size the form by its own pane, not the window (the unit list sits beside it). */
+.dept-units-pane {
+  container-type: inline-size;
+}
+
+@container (max-width: 640px) {
+  .au-choices,
+  .au-grid,
+  .au-rooms {
+    grid-template-columns: 1fr;
+  }
+
+  .au-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .au-step {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .au-step::before,
+  .au-step__dot {
+    display: none;
+  }
+}
+
+/*
+ * Short or narrow screens: the Departments page is normally locked to the window height with
+ * its panes scrolling inside. When there isn't room, let the page scroll and give the
+ * unit/workstation panes a usable height; on narrow screens stack the list above the form.
+ */
+@media (max-height: 800px), (max-width: 1100px) {
+  .dept-main {
+    overflow-y: auto !important;
+  }
+
+  .dept-card {
+    flex: 1 0 auto !important;
+    overflow: visible !important;
+  }
+
+  .dept-units-grid {
+    flex: none !important;
+    height: max(560px, calc(100vh - 140px));
+    overflow: hidden;
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  }
+}
+
+@media (max-width: 1100px) {
+  .dept-units-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: auto;
+    overflow: visible;
+  }
+
+  .dept-units-grid > aside {
+    max-height: 240px;
+    border-right: none !important;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .dept-units-grid > section {
+    height: max(560px, calc(100vh - 140px));
+  }
+}
