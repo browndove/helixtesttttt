@@ -8,7 +8,6 @@ const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3
 const ALLOWED = new Set([
     'clock-zones',
     'clock-settings',
-    'shift-types',
     'roster-visibility',
     'leave-windows',
 ]);

@@ -1,10 +1,10 @@
 /**
  * Client for the facility-wide parts of the scheduling API (/api/v1/scheduling/*), called
  * through the /api/proxy/scheduling pass-through (which adds facility_id). The admin panel
- * only holds facility-wide settings; per-roster settings live in the scheduling app.
+ * only holds facility-wide settings; per-roster settings (including shift codes, set per
+ * workstation) live in the scheduling app.
  *
  * Shapes follow the backend Swagger (api-prod /swagger/doc.json, Dec 2026):
- *   shift-types              GET/PUT, DELETE /{code}   facility shift codes (PUT upserts one)
  *   clock-settings           GET/PUT                   clock-in rules (partial update)
  *   clock-zones              (src/lib/geofence.ts)     clock-in locations
  *   roster-visibility        GET/PUT                   who sees other departments' rosters
@@ -67,65 +67,6 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : t
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const rec = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const arr = (v: unknown) => (Array.isArray(v) ? v : []);
-
-/* ── Shift types (facility-wide codes) ───────────────────────── */
-export type ShiftType = {
-    code: string;
-    label: string;
-    start_time: string;
-    end_time: string;
-    hours: number;
-    is_working: boolean;
-    sort_order: number;
-};
-
-/** A time of day as HH:MM. The API sends "HH:MM[:SS]" or a pg time ({ Microseconds, Valid }). */
-function clockTime(v: unknown): string {
-    if (typeof v === 'string') return v.slice(0, 5);
-    const t = rec(v);
-    if (t.Valid === false || typeof t.Microseconds !== 'number') return '';
-    const mins = Math.round(t.Microseconds / 60_000_000) % (24 * 60);
-    return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
-}
-
-/** hours may come back as a number, a string or a pg numeric ({int, exp}). */
-export function normalizeShiftType(raw: unknown): ShiftType {
-    const r = rec(raw);
-    const h = r.hours;
-    let hours = num(h);
-    if (h && typeof h === 'object') {
-        const n = h as { int?: unknown; exp?: unknown };
-        if (typeof n.int === 'number' && typeof n.exp === 'number') hours = n.int * 10 ** n.exp;
-    }
-    return {
-        code: str(r.code),
-        label: str(r.label),
-        start_time: clockTime(r.start_time),
-        end_time: clockTime(r.end_time),
-        hours,
-        is_working: r.is_working !== false,
-        sort_order: num(r.sort_order),
-    };
-}
-
-export function listShiftTypes(raw: unknown): ShiftType[] {
-    const r = rec(raw);
-    const list = Array.isArray(raw) ? raw : arr(r.shift_types ?? r.items ?? r.data);
-    return list.map(normalizeShiftType).filter(s => s.code).sort((a, b) => a.sort_order - b.sort_order || a.code.localeCompare(b.code));
-}
-
-/** Hours between two HH:MM times; an end at or before the start runs past midnight. */
-export function shiftHours(start: string, end: string): number {
-    const m = (t: string) => {
-        const [h, mi] = t.split(':').map(Number);
-        return Number.isFinite(h) && Number.isFinite(mi) ? h * 60 + mi : NaN;
-    };
-    const a = m(start);
-    const b = m(end);
-    if (Number.isNaN(a) || Number.isNaN(b)) return 0;
-    const diff = b > a ? b - a : b + 24 * 60 - a;
-    return Math.round((diff / 60) * 100) / 100;
-}
 
 /* ── Clock-in rules ──────────────────────────────────────────── */
 export type ClockMode = 'confirm' | 'automatic';
