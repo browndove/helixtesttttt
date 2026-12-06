@@ -330,14 +330,14 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
             if (cancelled || !mapEl.current) return;
             sdkRef.current = mapboxgl;
             mapboxgl.accessToken = MAPBOX_TOKEN;
-            // Opens on the globe, then flies in once the draft is known (see the initial-fit effect).
+            // Opens straight on the facility region; the initial-fit effect snaps to the saved zones.
             map = new mapboxgl.Map({
                 container: mapEl.current,
                 style: STYLES.map,
                 config: { basemap: basemapConfig('map', false) },
                 projection: 'globe',
                 center: toLngLat(DEFAULT_CENTER),
-                zoom: 1.6,
+                zoom: DEFAULT_ZOOM,
                 attributionControl: false,
                 doubleClickZoom: true,
             });
@@ -374,15 +374,14 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
         };
     }, []);
 
-    // Fly in from the globe once both the map and the draft are ready.
+    // Snap to the saved zones (no fly-in animation) once both the map and the draft are ready.
     const didInitialFit = useRef(false);
     useEffect(() => {
         const map = mapRef.current;
         if (!ready || !loaded || !map || didInitialFit.current) return;
         didInitialFit.current = true;
         const all = zones.flatMap(z => z.points);
-        if (all.length) map.fitBounds(boundsOf(all), { padding: 80, maxZoom: 17.5, duration: 2600, essential: true });
-        else map.flyTo({ center: toLngLat(DEFAULT_CENTER), zoom: DEFAULT_ZOOM, duration: 2600, curve: 1.6, essential: true });
+        if (all.length) map.fitBounds(boundsOf(all), { padding: 80, maxZoom: 17.5, animate: false });
     }, [ready, loaded, zones]);
 
     const pitchedRef = useRef(false);
