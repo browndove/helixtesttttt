@@ -1315,7 +1315,7 @@ export default function BedLayoutExplorer() {
                                                         {countCell(unit.occupied_count, '#1D4ED8')}
                                                         {countCell(unit.blocked_count, '#6B7280')}
                                                         <td style={{ ...TD, textAlign: 'center', color: '#8290A5', whiteSpace: 'nowrap' }}>
-                                                            {formatDate(unit.updated_at || lastModified(entry || item))}
+                                                            {formatDate(lastModified(unit))}
                                                         </td>
                                                         <td style={{ ...TD, textAlign: 'right' }}>
                                                             {rowActions(
@@ -1401,7 +1401,7 @@ export default function BedLayoutExplorer() {
                                                         {countCell(unit.occupied_count, '#1D4ED8')}
                                                         {countCell(unit.blocked_count, '#6B7280')}
                                                         <td style={{ ...TD, textAlign: 'center', color: '#8290A5', whiteSpace: 'nowrap' }}>
-                                                            {formatDate(unit.updated_at)}
+                                                            {formatDate(lastModified(unit))}
                                                         </td>
                                                         <td style={{ ...TD, textAlign: 'right' }}>
                                                             {rowActions(

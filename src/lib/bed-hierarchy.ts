@@ -296,7 +296,10 @@ export function parseWard(raw: unknown): Ward | null {
         room_count: rooms.length || int(rec.room_count),
         sort_order: int(rec.sort_order),
         rooms,
-        ...(optionalStr(rec.updated_at) ? { updated_at: str(rec.updated_at) } : {}),
+        // Wards come back with `last_updated_at` (latest bed/room activity) rather than `updated_at`.
+        ...(optionalStr(rec.updated_at ?? rec.last_updated_at)
+            ? { updated_at: str(rec.updated_at ?? rec.last_updated_at) }
+            : {}),
         ...countsFrom(rec, rooms),
     };
 }
