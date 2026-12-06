@@ -15,6 +15,7 @@ import { MacVibrancyToast, MacVibrancyToastPortal } from '@/components/MacVibran
 import { readCachedJson, writeCachedJson } from '@/lib/getJsonCache';
 import { API_ENDPOINTS } from '@/lib/config';
 import { appendFacilityIdForProxy } from '@/lib/facility-client';
+import { FACILITY_PRODUCT_EVENT, readCachedFacilityProduct, type FacilityProduct } from '@/lib/facility-product';
 import {
     GENDER_RESTRICTIONS,
     WARD_TYPES,
@@ -112,6 +113,17 @@ type Department = {
     floors: FloorItem[];
     wards: WardItem[];
 };
+
+/**
+ * Workstation (roster) fields sent with a new unit. Field names are provisional until the
+ * backend confirms them; change them here only.
+ */
+function rosterFieldsForApi(separateRosters: boolean, roomNames: string[]): Record<string, unknown> {
+    return {
+        separate_room_rosters: separateRosters,
+        ...(separateRosters ? { roster_rooms: roomNames } : {}),
+    };
+}
 
 function isHiddenFloor(name: string): boolean {
     const key = name.trim().toLowerCase();
@@ -219,7 +231,13 @@ export default function DepartmentsManagement() {
     const [newUnitGender, setNewUnitGender] = useState('');
     const [newUnitBuilding, setNewUnitBuilding] = useState('');
     const [newUnitFloor, setNewUnitFloor] = useState('');
-    const [newUnitHasInpatientBeds, setNewUnitHasInpatientBeds] = useState(true);
+    /** Answer to "Does this unit/workstation have inpatient beds?"; null until answered. */
+    const [newUnitHasInpatientBeds, setNewUnitHasInpatientBeds] = useState<boolean | null>(null);
+    /** Does each room/cubicle/office need its own staff roster? null until answered. */
+    const [newUnitSeparateRosters, setNewUnitSeparateRosters] = useState<boolean | null>(null);
+    const [newUnitRosterRooms, setNewUnitRosterRooms] = useState<string[]>(['']);
+    /** Scheduling-only facilities never see bed management, so every new unit is a workstation. */
+    const [schedulingOnly, setSchedulingOnly] = useState(false);
     const [layoutBlocks, setLayoutBlocks] = useState<Block[]>([]);
     const [showAddUnit, setShowAddUnit] = useState(false);
     const [units, setUnits] = useState<UnitItem[]>([]);
@@ -507,6 +525,33 @@ export default function DepartmentsManagement() {
         setNewDeptDescription('');
     };
 
+    // The sidebar loads the facility product and publishes it; follow the cache and live changes.
+    useEffect(() => {
+        setSchedulingOnly(readCachedFacilityProduct() === 'scheduling_only');
+        const onProduct = (e: Event) => setSchedulingOnly((e as CustomEvent<FacilityProduct>).detail === 'scheduling_only');
+        window.addEventListener(FACILITY_PRODUCT_EVENT, onProduct);
+        return () => window.removeEventListener(FACILITY_PRODUCT_EVENT, onProduct);
+    }, []);
+
+    /** Scheduling-only facilities skip the beds question: the unit is always a workstation. */
+    const newUnitBedsAnswer: boolean | null = schedulingOnly ? false : newUnitHasInpatientBeds;
+    const newUnitRoomNames = newUnitRosterRooms.map(room => room.trim()).filter(Boolean);
+    const newUnitRosterReady = newUnitSeparateRosters === false
+        || (newUnitSeparateRosters === true && newUnitRoomNames.length > 0);
+    const newUnitReady = !!newUnitName.trim()
+        && newUnitBedsAnswer !== null
+        && (newUnitBedsAnswer === false || (!!newUnitBuilding.trim() && !!newUnitFloor.trim()))
+        && newUnitRosterReady;
+
+    /** Adds an empty room row after `index` (or at the end) and puts the cursor in it. */
+    const addRosterRoomRow = (index?: number) => {
+        const at = index === undefined ? newUnitRosterRooms.length : index + 1;
+        setNewUnitRosterRooms(prev => [...prev.slice(0, at), '', ...prev.slice(at)]);
+        requestAnimationFrame(() => {
+            document.querySelector<HTMLInputElement>(`[data-roster-room="${at}"]`)?.focus();
+        });
+    };
+
     const resetNewUnitForm = () => {
         setNewUnitName('');
         setNewUnitDescription('');
@@ -515,7 +560,9 @@ export default function DepartmentsManagement() {
         setNewUnitGender('');
         setNewUnitBuilding('');
         setNewUnitFloor('');
-        setNewUnitHasInpatientBeds(true);
+        setNewUnitHasInpatientBeds(null);
+        setNewUnitSeparateRosters(null);
+        setNewUnitRosterRooms(['']);
     };
 
     const savedBuildings = useMemo(
@@ -666,14 +713,28 @@ export default function DepartmentsManagement() {
             showToast(`Description must be ${UNIT_DESCRIPTION_MAX_LENGTH} characters or fewer`);
             return;
         }
-        if (!newUnitBuilding.trim()) {
+        const hasBeds = newUnitBedsAnswer;
+        if (hasBeds === null) {
+            showToast('Say whether this unit/workstation has inpatient beds');
+            return;
+        }
+        if (hasBeds && !newUnitBuilding.trim()) {
             showToast('Building / block is required');
             return;
         }
-        if (!newUnitFloor.trim()) {
+        if (hasBeds && !newUnitFloor.trim()) {
             showToast('Floor is required');
             return;
         }
+        if (newUnitSeparateRosters === null) {
+            showToast('Say whether each room needs its own staff roster');
+            return;
+        }
+        if (newUnitSeparateRosters && newUnitRoomNames.length === 0) {
+            showToast('Add at least one room, office or cubicle');
+            return;
+        }
+        const rosterFields = rosterFieldsForApi(newUnitSeparateRosters, newUnitRoomNames);
         setAddingUnit(true);
         try {
             const postJson = async (path: string, body: Record<string, unknown>) => {
@@ -687,6 +748,26 @@ export default function DepartmentsManagement() {
                 const raw = await res.json().catch(() => ({}));
                 return { res, raw };
             };
+
+            if (!hasBeds) {
+                // Workstation only: no building or floor, just what rostering needs.
+                const { res, raw } = await postJson(API_ENDPOINTS.UNITS, {
+                    name,
+                    facility_id: hospitalId || '',
+                    has_inpatient_beds: false,
+                    ...rosterFields,
+                });
+                if (!res.ok) throw new Error(apiError(raw, 'Failed to add workstation'));
+                const rec = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+                const created = parseCareUnit(raw) || parseCareUnit(rec.unit) || parseCareUnit(rec.ward) || parseCareUnit(rec.data);
+                await fetchUnits();
+                if (created) setEditingUnit(created.id);
+                showToast(`Workstation "${name}" added`);
+                resetNewUnitForm();
+                setShowAddUnit(false);
+                setAddingUnit(false);
+                return;
+            }
 
             let blockId = savedBuildings.find(block => block.id === newUnitBuilding)?.id || '';
             if (!blockId) {
@@ -728,7 +809,8 @@ export default function DepartmentsManagement() {
                 description: newUnitDescription.trim(),
                 floor_id: floorId,
                 facility_id: hospitalId || '',
-                has_inpatient_beds: newUnitHasInpatientBeds,
+                has_inpatient_beds: true,
+                ...rosterFields,
                 ...(newUnitCode.trim() ? { code: newUnitCode.trim() } : {}),
                 ...(unitType ? { type: unitType } : {}),
                 ...(newUnitGender ? { gender_restriction: newUnitGender } : {}),
@@ -1578,7 +1660,36 @@ export default function DepartmentsManagement() {
                                 {showAddUnit ? (
                                     <div className="fade-in" style={{ flex: '1 0 auto', display: 'flex', flexDirection: 'column' }}>
                                         <h2 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 16px', color: 'var(--text-primary)', letterSpacing: '-0.02em', flexShrink: 0 }}>Add unit/workstation</h2>
-                                        <div className="card" style={{ flex: '1 0 auto', display: 'flex', flexDirection: 'column', padding: '18px 20px', margin: 0, width: '100%', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
+                                        <div className="card" style={{ flex: '1 0 auto', display: 'flex', flexDirection: 'column', gap: 20, padding: '18px 20px', margin: 0, width: '100%', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
+                                            {!schedulingOnly && (
+                                                <div>
+                                                    <span className="label" style={{ marginBottom: 8, display: 'block' }}>Does this unit/workstation have inpatient beds? *</span>
+                                                    <div role="radiogroup" aria-label="Has inpatient beds" style={{ display: 'flex', gap: 8 }}>
+                                                        {([true, false] as const).map(value => (
+                                                            <button
+                                                                key={String(value)}
+                                                                type="button"
+                                                                role="radio"
+                                                                aria-checked={newUnitHasInpatientBeds === value}
+                                                                className={`btn btn-sm ${newUnitHasInpatientBeds === value ? 'btn-primary' : 'btn-secondary'}`}
+                                                                onClick={() => setNewUnitHasInpatientBeds(value)}
+                                                                style={{ minWidth: 72 }}
+                                                            >
+                                                                {value ? 'Yes' : 'No'}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                    <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '6px 0 0', lineHeight: 1.4 }}>
+                                                        Units with beds appear in bed management. Workstations without beds are only used for staff rosters.
+                                                    </p>
+                                                </div>
+                                            )}
+                                            {newUnitBedsAnswer === true && (
+                                            <section style={{ display: 'flex', flexDirection: 'column' }}>
+                                            <div style={{ marginBottom: 12 }}>
+                                                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>Unit/ward information</div>
+                                                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>For bed management.</div>
+                                            </div>
                                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16, flexShrink: 0 }}>
                                                 <div>
                                                     <span className="label" style={{ marginBottom: 6, display: 'block' }}>Building / block *</span>
@@ -1688,37 +1799,8 @@ export default function DepartmentsManagement() {
                                                         maxH={240}
                                                     />
                                                 </div>
-                                                <div style={{ gridColumn: '1 / -1' }}>
-                                                    <label
-                                                        htmlFor="new-unit-inpatient"
-                                                        style={{
-                                                            display: 'flex',
-                                                            alignItems: 'flex-start',
-                                                            gap: 10,
-                                                            padding: '12px 14px',
-                                                            borderRadius: 'var(--radius-md)',
-                                                            border: '1px solid var(--border-default)',
-                                                            background: 'var(--surface-card)',
-                                                            cursor: 'pointer',
-                                                        }}
-                                                    >
-                                                        <input
-                                                            id="new-unit-inpatient"
-                                                            type="checkbox"
-                                                            checked={newUnitHasInpatientBeds}
-                                                            onChange={e => setNewUnitHasInpatientBeds(e.target.checked)}
-                                                            style={{ marginTop: 2, width: 16, height: 16, accentColor: 'var(--helix-primary)' }}
-                                                        />
-                                                        <span>
-                                                            <span className="label" style={{ display: 'block', marginBottom: 2 }}>Has inpatient beds</span>
-                                                            <span style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                                                                When off, this unit/workstation is hidden from bed management but still available for staffing and join requests.
-                                                            </span>
-                                                        </span>
-                                                    </label>
-                                                </div>
                                             </div>
-                                            <div style={{ flex: '1 0 auto', display: 'flex', flexDirection: 'column', marginTop: 16 }}>
+                                            <div style={{ display: 'flex', flexDirection: 'column', marginTop: 16 }}>
                                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6, flexShrink: 0 }}>
                                                     <label className="label" htmlFor="new-unit-desc" style={{ marginBottom: 0 }}>Description</label>
                                                     <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
@@ -1733,9 +1815,8 @@ export default function DepartmentsManagement() {
                                                     onChange={e => setNewUnitDescription(e.target.value.slice(0, UNIT_DESCRIPTION_MAX_LENGTH))}
                                                     style={{
                                                         fontSize: 13,
-                                                        flex: 1,
-                                                        minHeight: 160,
-                                                        resize: 'none',
+                                                        minHeight: 96,
+                                                        resize: 'vertical',
                                                         boxSizing: 'border-box',
                                                         width: '100%',
                                                         maxWidth: '100%',
@@ -1745,7 +1826,116 @@ export default function DepartmentsManagement() {
                                                     }}
                                                 />
                                             </div>
-                                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16, flexShrink: 0 }}>
+                                            </section>
+                                            )}
+                                            {newUnitBedsAnswer !== null && (
+                                                <section style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingTop: newUnitBedsAnswer ? 18 : 0, borderTop: newUnitBedsAnswer ? '1px solid var(--border-subtle)' : 'none' }}>
+                                                    <div>
+                                                        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>Workstation information</div>
+                                                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>For staff rosters.</div>
+                                                    </div>
+                                                    {newUnitBedsAnswer ? (
+                                                        <div>
+                                                            <span className="label" style={{ marginBottom: 4, display: 'block' }}>Unit/ward/department name</span>
+                                                            <div style={{ fontSize: 13, color: newUnitName.trim() ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                                                                {newUnitName.trim() || 'Uses the name above'}
+                                                            </div>
+                                                        </div>
+                                                    ) : (
+                                                        <div style={{ maxWidth: 420 }}>
+                                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
+                                                                <label className="label" htmlFor="new-workstation-name" style={{ marginBottom: 0 }}>Unit/ward/department name *</label>
+                                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                                                                    {newUnitName.length}/{DEPARTMENT_NAME_MAX_LENGTH}
+                                                                </span>
+                                                            </div>
+                                                            <input
+                                                                id="new-workstation-name"
+                                                                className="input"
+                                                                placeholder="e.g. OPD, Laboratory, Pharmacy"
+                                                                value={newUnitName}
+                                                                maxLength={DEPARTMENT_NAME_MAX_LENGTH}
+                                                                onChange={e => setNewUnitName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
+                                                                style={{ fontSize: 13, boxSizing: 'border-box', width: '100%' }}
+                                                            />
+                                                        </div>
+                                                    )}
+                                                    <div>
+                                                        <span className="label" style={{ marginBottom: 8, display: 'block' }}>
+                                                            Does each room/cubicle/office here need its own separate staff roster? *
+                                                        </span>
+                                                        <div role="radiogroup" aria-label="Separate roster per room" style={{ display: 'flex', gap: 8 }}>
+                                                            {([true, false] as const).map(value => (
+                                                                <button
+                                                                    key={String(value)}
+                                                                    type="button"
+                                                                    role="radio"
+                                                                    aria-checked={newUnitSeparateRosters === value}
+                                                                    className={`btn btn-sm ${newUnitSeparateRosters === value ? 'btn-primary' : 'btn-secondary'}`}
+                                                                    onClick={() => setNewUnitSeparateRosters(value)}
+                                                                    style={{ minWidth: 72 }}
+                                                                >
+                                                                    {value ? 'Yes' : 'No'}
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                        {newUnitSeparateRosters === false && (
+                                                            <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '6px 0 0' }}>One roster covers the whole unit. No rooms needed.</p>
+                                                        )}
+                                                    </div>
+                                                    {newUnitSeparateRosters === true && (
+                                                        <div style={{ maxWidth: 420 }}>
+                                                            <span className="label" style={{ marginBottom: 6, display: 'block' }}>Rooms / offices / cubicles *</span>
+                                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                                                {newUnitRosterRooms.map((room, index) => (
+                                                                    <div key={index} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                                                        <input
+                                                                            className="input"
+                                                                            placeholder={`e.g. Room ${index + 1}`}
+                                                                            value={room}
+                                                                            aria-label={`Room ${index + 1} name or number`}
+                                                                            data-roster-room={index}
+                                                                            maxLength={DEPARTMENT_NAME_MAX_LENGTH}
+                                                                            onChange={e => {
+                                                                                const next = e.target.value;
+                                                                                setNewUnitRosterRooms(prev => prev.map((item, i) => (i === index ? next : item)));
+                                                                            }}
+                                                                            onKeyDown={e => {
+                                                                                if (e.key === 'Enter' && room.trim()) {
+                                                                                    e.preventDefault();
+                                                                                    addRosterRoomRow(index);
+                                                                                }
+                                                                            }}
+                                                                            style={{ fontSize: 13, boxSizing: 'border-box', flex: 1, minWidth: 0 }}
+                                                                        />
+                                                                        <button
+                                                                            type="button"
+                                                                            className="btn btn-ghost btn-sm"
+                                                                            aria-label={`Remove room ${index + 1}`}
+                                                                            disabled={newUnitRosterRooms.length === 1}
+                                                                            onClick={() => setNewUnitRosterRooms(prev => prev.filter((_, i) => i !== index))}
+                                                                            style={{ flexShrink: 0, padding: '0 8px' }}
+                                                                        >
+                                                                            <span className="material-icons-round" style={{ fontSize: 16 }}>close</span>
+                                                                        </button>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                className="btn btn-ghost btn-sm"
+                                                                onClick={() => addRosterRoomRow()}
+                                                                style={{ marginTop: 8 }}
+                                                            >
+                                                                <span className="material-icons-round" style={{ fontSize: 14 }}>add</span>
+                                                                Add room
+                                                            </button>
+                                                        </div>
+                                                    )}
+                                                </section>
+                                            )}
+                                            <div style={{ flex: 1 }} />
+                                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexShrink: 0 }}>
                                                 <button
                                                     type="button"
                                                     className="btn btn-ghost btn-sm"
@@ -1758,7 +1948,7 @@ export default function DepartmentsManagement() {
                                                     type="button"
                                                     className="btn btn-primary btn-sm"
                                                     onClick={addUnit}
-                                                    disabled={!newUnitName.trim() || !newUnitBuilding.trim() || !newUnitFloor.trim() || addingUnit}
+                                                    disabled={!newUnitReady || addingUnit}
                                                 >
                                                     {addingUnit ? 'Adding…' : 'Add unit/workstation'}
                                                 </button>
