@@ -15,6 +15,8 @@ import {
     type FeatureUsageDay,
     type FeatureUsageMetrics,
 } from '@/lib/feature-usage-metrics';
+import { FeatureOverlapPanel, HeadcountCards } from './UsageInsights';
+import { parseUsageInsights, type UsageInsights } from './usage-insights';
 const Chart = dynamic(() => import('react-apexcharts'), { ssr: false });
 
 type FacilityOption = { id: string; name: string; code: string };
@@ -283,6 +285,8 @@ function FeatureUsageContent() {
         dir: 'desc',
     });
     const [metrics, setMetrics] = useState<FeatureUsageMetrics | null>(null);
+    /** Headcounts and feature overlap; null fields when the backend doesn't send them. */
+    const [insights, setInsights] = useState<UsageInsights | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
@@ -338,8 +342,10 @@ function FeatureUsageContent() {
             const parsed = parseFeatureUsageMetrics(raw);
             if (!parsed) throw new Error('Unexpected feature usage metrics response');
             setMetrics(parsed);
+            setInsights(parseUsageInsights(raw));
         } catch (err) {
             setMetrics(null);
+            setInsights(null);
             setError(err instanceof Error ? err.message : 'Failed to load feature usage metrics');
         } finally {
             setLoading(false);
@@ -857,6 +863,10 @@ function FeatureUsageContent() {
                                         </article>
                                     ))}
                                 </div>
+
+                                {insights?.active_users && (
+                                    <HeadcountCards active={insights.active_users} to={metrics.to} />
+                                )}
 
                                 <section className="fu-helix-ai" aria-label="Helix AI Clinical Assistant">
                                     <div className="fu-helix-ai__top">
@@ -1504,6 +1514,16 @@ function FeatureUsageContent() {
                                         )}
                                     </Panel>
                                 </div>
+
+                                {insights?.feature_overlap && (
+                                    <div className="fu-chart-grid fu-chart-grid--full">
+                                        <FeatureOverlapPanel
+                                            overlap={insights.feature_overlap}
+                                            features={allFeatures}
+                                            isDark={isDark}
+                                        />
+                                    </div>
+                                )}
 
                                 <div className="fu-chart-grid fu-chart-grid--full">
                                     <Panel
