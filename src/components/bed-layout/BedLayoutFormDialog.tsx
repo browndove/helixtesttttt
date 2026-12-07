@@ -1332,6 +1332,7 @@ export default function BedLayoutFormDialog({
             allowCustom
             customEntryTitle=""
             customPlaceholder="Search or type a building"
+            customMaxLength={50}
             style={fieldSelectStyle}
             maxH={280}
         />

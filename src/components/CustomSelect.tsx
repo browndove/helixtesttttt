@@ -17,6 +17,8 @@ interface Props {
     allowCustom?: boolean;
     /** Shown inside the dropdown input (keep short). */
     customPlaceholder?: string;
+    /** Most characters a typed (custom) value may have. */
+    customMaxLength?: number;
     /** Optional heading above the custom/search field when `allowCustom` is true. */
     customEntryTitle?: string;
     /** Optional helper line under the title (defaults to clear Enter instruction). */
@@ -44,6 +46,7 @@ export default function CustomSelect({
     maxH = 200,
     allowCustom = false,
     customPlaceholder = 'Type qualification, then press Enter',
+    customMaxLength,
     customEntryTitle = 'Add your own',
     customEntryHint = 'Not in the list? Type below, then Enter.',
     dropdownMinWidth,
@@ -112,7 +115,7 @@ export default function CustomSelect({
     const hiddenCount = waitingForQuery ? 0 : matched.length - list.length;
     const triggerText = sel ? (sel.triggerLabel ?? sel.label) : (value || placeholder);
     const commitCustom = () => {
-        const next = q.trim();
+        const next = (customMaxLength ? q.slice(0, customMaxLength) : q).trim();
         if (!allowCustom || !next) return;
         onChange(next);
         close();
@@ -168,7 +171,8 @@ export default function CustomSelect({
                     <input
                         type="text"
                         value={q}
-                        onChange={e => setQ(e.target.value)}
+                        onChange={e => setQ(allowCustom && customMaxLength ? e.target.value.slice(0, customMaxLength) : e.target.value)}
+                        maxLength={allowCustom ? customMaxLength : undefined}
                         onKeyDown={e => {
                             if (e.key === 'Enter') {
                                 e.preventDefault();
@@ -192,6 +196,11 @@ export default function CustomSelect({
                             boxShadow: allowCustom ? 'inset 0 1px 2px rgba(15,23,42,0.06)' : undefined,
                         }}
                     />
+                    {allowCustom && customMaxLength ? (
+                        <div style={{ marginTop: 4, textAlign: 'right', fontSize: 11, color: q.length >= customMaxLength ? 'var(--critical,#b42318)' : 'var(--text-muted,#667085)', fontVariantNumeric: 'tabular-nums' }}>
+                            {q.length}/{customMaxLength}
+                        </div>
+                    ) : null}
                 </div>
             )}
             <div style={{ maxHeight: maxH, overflowY: 'auto' }}>

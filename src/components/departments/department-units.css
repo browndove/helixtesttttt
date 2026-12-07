@@ -774,3 +774,15 @@ button.du-chev:hover {
     transition: none;
   }
 }
+
+/* Other Departments table */
+.du-w-dname { width: 32%; }
+.du-w-linked { width: 168px; }
+
+.du-desc {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}

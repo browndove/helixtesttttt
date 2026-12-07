@@ -114,7 +114,7 @@
 
 .au-choices {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--au-choice-cols, 2), minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -541,4 +541,12 @@
   margin-top: 12px;
   padding-top: 0;
   border-top: none;
+}
+
+.au-help {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted, #6b7280);
 }

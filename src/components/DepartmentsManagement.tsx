@@ -143,7 +143,11 @@ function unitTypeOptions(current: string) {
 
 type PendingDelete =
     | { kind: 'department'; id: string; label: string }
-    | { kind: 'unit'; id: string; label: string };
+    | { kind: 'unit'; id: string; label: string }
+    | { kind: 'move-to-other'; id: string; label: string };
+
+/** Names compare case- and space-insensitively: one name lives in one section only. */
+const nameKey = (name: string) => name.trim().toLowerCase();
 type Department = {
     id: string;
     name: string;
@@ -152,22 +156,21 @@ type Department = {
     number_of_floors: number;
     floors: FloorItem[];
     wards: WardItem[];
+    /** Staff in this department, when the API sends it. */
+    member_count?: number;
 };
+
+/** A building typed in (not picked from the list) is kept to this many characters. */
+const BUILDING_NAME_MAX_LENGTH = 50;
 
 /** Dropdown trigger style for the add unit/workstation form (matches .au inputs). */
 const AU_SELECT_STYLE: React.CSSProperties = {
     width: '100%', height: 40, fontSize: 13, borderRadius: 10, borderColor: '#dfe3ea', background: '#fff',
 };
 
-/**
- * Fields that give a new unit a roster and its sign-up rooms: `department_id` (required for a
- * roster) and `rooms: [{ name }]`. The API ignores field names it doesn't know.
- */
-function unitRosterFieldsForApi(departmentId: string, roomNames: string[]): Record<string, unknown> {
-    return {
-        department_id: departmentId,
-        ...(roomNames.length ? { rooms: roomNames.map(name => ({ name })) } : {}),
-    };
+/** The new unit's sign-up rooms as `rooms: [{ name }]`. The API ignores field names it doesn't know. */
+function unitRoomsForApi(roomNames: string[]): Record<string, unknown> {
+    return roomNames.length ? { rooms: roomNames.map(name => ({ name })) } : {};
 }
 
 /**
@@ -295,6 +298,7 @@ function normalizeDepartment(raw: Partial<Department> & Record<string, unknown>)
         number_of_floors,
         floors,
         wards: Array.isArray(raw.wards) ? raw.wards : [],
+        ...(typeof raw.member_count === 'number' ? { member_count: raw.member_count } : {}),
     };
 }
 
@@ -303,9 +307,6 @@ export default function DepartmentsManagement() {
     const [departments, setDepartments] = useState<Department[]>([]);
     const [toast, setToast] = useState<string | null>(null);
     const [editingDept, setEditingDept] = useState<string | null>(null);
-    const [newDeptName, setNewDeptName] = useState('');
-    const [newDeptDescription, setNewDeptDescription] = useState('');
-    const [showAddDept, setShowAddDept] = useState(false);
     const [activeTab, setActiveTab] = useState<'departments' | 'units'>('units');
     const [newUnitName, setNewUnitName] = useState('');
     const [newUnitDescription, setNewUnitDescription] = useState('');
@@ -315,9 +316,10 @@ export default function DepartmentsManagement() {
     const [newUnitBuilding, setNewUnitBuilding] = useState('');
     const [newUnitFloor, setNewUnitFloor] = useState('');
     /** Answer to "Does this unit/workstation have inpatient beds?"; null until answered. */
-    const [newUnitHasInpatientBeds, setNewUnitHasInpatientBeds] = useState<boolean | null>(null);
+    const [newUnitHasInpatientBeds, setNewUnitHasInpatientBeds] = useState<boolean | 'other' | null>(null);
+    /** Set while moving an Other Departments entry to Primary Work Stations: that department's id. */
+    const [newUnitFromDeptId, setNewUnitFromDeptId] = useState('');
     /** Department the unit belongs to; required for it to have a roster. */
-    const [newUnitDepartmentId, setNewUnitDepartmentId] = useState('');
     const [newUnitRosterRooms, setNewUnitRosterRooms] = useState<string[]>(['']);
     /** Scheduling-only facilities never see bed management, so every new unit is a workstation. */
     const [schedulingOnly, setSchedulingOnly] = useState(false);
@@ -332,7 +334,9 @@ export default function DepartmentsManagement() {
     const [unitTypeFilter, setUnitTypeFilter] = useState('all');
     const [unitBuildingFilter, setUnitBuildingFilter] = useState('all');
     const [expandedUnits, setExpandedUnits] = useState<Set<string>>(() => new Set());
-    const [rowMenu, setRowMenu] = useState<{ id: string; top: number; left: number } | null>(null);
+    const [rowMenu, setRowMenu] = useState<{ id: string; top: number; left: number; kind?: 'unit' | 'dept' } | null>(null);
+    /** Other Departments: a department's details are open instead of the table. */
+    const [deptOpen, setDeptOpen] = useState(false);
     /** Staff per unit id (anyone with the unit among their workstations); null until loaded. */
     const [staffCounts, setStaffCounts] = useState<Map<string, number> | null>(null);
     const [editingUnit, setEditingUnit] = useState<string | null>(null);
@@ -364,13 +368,19 @@ export default function DepartmentsManagement() {
         setTimeout(() => setToast(null), 2500);
     }, []);
 
+    const unitNameKeys = useMemo(() => new Set(units.map(u => nameKey(u.name))), [units]);
+    /** Departments not already listed under Primary Work Stations (same name as a unit). */
+    const otherDepartments = useMemo(
+        () => departments.filter(d => !unitNameKeys.has(nameKey(d.name))),
+        [departments, unitNameKeys],
+    );
     const filteredDepartments = useMemo(() => {
         const query = deptSearch.toLowerCase().trim();
-        if (!query) return departments;
-        return departments.filter(d =>
+        if (!query) return otherDepartments;
+        return otherDepartments.filter(d =>
             d.name.toLowerCase().includes(query),
         );
-    }, [departments, deptSearch]);
+    }, [otherDepartments, deptSearch]);
 
     const filteredUnits = useMemo(() => {
         const q = unitsSearch.toLowerCase().trim();
@@ -459,6 +469,14 @@ export default function DepartmentsManagement() {
         })();
         return () => { cancelled = true; };
     }, []);
+    const unitsPerDept = useMemo(() => {
+        const counts = new Map<string, number>();
+        for (const u of units) {
+            const id = String(u.department_id || '');
+            if (id) counts.set(id, (counts.get(id) || 0) + 1);
+        }
+        return counts;
+    }, [units]);
     const selectedDepartmentUnits = useMemo(() => {
         if (!editingDept) return [];
         return units.filter(u => String(u.department_id || '') === editingDept);
@@ -537,7 +555,7 @@ export default function DepartmentsManagement() {
     // Keep a valid selection: first visible row, or none when list / filter is empty.
     useEffect(() => {
         if (loading) return;
-        if (departments.length === 0) {
+        if (otherDepartments.length === 0) {
             setEditingDept(null);
             return;
         }
@@ -548,7 +566,7 @@ export default function DepartmentsManagement() {
         if (!editingDept || !filteredDepartments.some(d => d.id === editingDept)) {
             setEditingDept(filteredDepartments[0].id);
         }
-    }, [loading, departments.length, filteredDepartments, editingDept]);
+    }, [loading, otherDepartments.length, filteredDepartments, editingDept]);
 
     // Show list row immediately, then load full details from GET /departments/{id} (authoritative name/description).
     useEffect(() => {
@@ -677,11 +695,6 @@ export default function DepartmentsManagement() {
         if (loc.floor) setUnitDetailFloor(prev => prev || loc.floor);
     }, [editingUnit, layoutBlocks]);
 
-    const resetNewDepartmentForm = () => {
-        setNewDeptName('');
-        setNewDeptDescription('');
-    };
-
     // The sidebar loads the facility product and publishes it; follow the cache and live changes.
     useEffect(() => {
         setSchedulingOnly(readCachedFacilityProduct() === 'scheduling_only');
@@ -690,14 +703,16 @@ export default function DepartmentsManagement() {
         return () => window.removeEventListener(FACILITY_PRODUCT_EVENT, onProduct);
     }, []);
 
-    /** Scheduling-only facilities skip the beds question: the unit is always a workstation. */
-    const newUnitBedsAnswer: boolean | null = schedulingOnly ? false : newUnitHasInpatientBeds;
+    /** "Neither" (no beds, no roster): it goes under Other Departments as a plain department. */
+    const newUnitIsOther = newUnitHasInpatientBeds === 'other';
+    /** Scheduling-only facilities have no beds option: a unit there is always roster only. */
+    const newUnitBedsAnswer: boolean | null = newUnitHasInpatientBeds === null || newUnitHasInpatientBeds === 'other'
+        ? null
+        : schedulingOnly ? false : newUnitHasInpatientBeds;
     const newUnitRoomNames = newUnitRosterRooms.map(room => room.trim()).filter(Boolean);
-    const newUnitRosterReady = !!newUnitDepartmentId;
-    const newUnitReady = !!newUnitName.trim()
+    const newUnitReady = (newUnitIsOther && !!newUnitName.trim()) || !!newUnitName.trim()
         && newUnitBedsAnswer !== null
-        && (newUnitBedsAnswer === false || (!!newUnitBuilding.trim() && !!newUnitFloor.trim()))
-        && newUnitRosterReady;
+        && (newUnitBedsAnswer === false || (!!newUnitBuilding.trim() && !!newUnitFloor.trim()));
 
     /** Adds an empty room row after `index` (or at the end) and puts the cursor in it. */
     const addRosterRoomRow = (index?: number) => {
@@ -717,8 +732,26 @@ export default function DepartmentsManagement() {
         setNewUnitBuilding('');
         setNewUnitFloor('');
         setNewUnitHasInpatientBeds(null);
-        setNewUnitDepartmentId('');
         setNewUnitRosterRooms(['']);
+        setNewUnitFromDeptId('');
+    };
+
+    /** Opens the add form for an Other Departments entry, keeping its name, to make it a workstation. */
+    const startMoveToPrimary = (dept: Department) => {
+        resetNewUnitForm();
+        setNewUnitName(dept.name);
+        setNewUnitDescription((dept.description || '').slice(0, UNIT_DESCRIPTION_MAX_LENGTH));
+        setNewUnitFromDeptId(dept.id);
+        setEditingUnit(null);
+        setActiveTab('units');
+        setShowAddUnit(true);
+    };
+
+    const openAddForm = () => {
+        resetNewUnitForm();
+        setEditingUnit(null);
+        setActiveTab('units');
+        setShowAddUnit(true);
     };
 
     /** Back from the add form or a unit's details to the units table. */
@@ -752,42 +785,6 @@ export default function DepartmentsManagement() {
         }
         return options;
     }, [selectedBuilding, newUnitFloor]);
-
-    const addDepartment = async () => {
-        const trimmed = newDeptName.trim();
-        if (!trimmed) return;
-        if (trimmed.length > DEPARTMENT_NAME_MAX_LENGTH) {
-            showToast(`Department name must be ${DEPARTMENT_NAME_MAX_LENGTH} characters or fewer`);
-            return;
-        }
-        if (newDeptDescription.length > DEPARTMENT_DESCRIPTION_MAX_LENGTH) {
-            showToast(`Description must be ${DEPARTMENT_DESCRIPTION_MAX_LENGTH} characters or fewer`);
-            return;
-        }
-        try {
-            const body: Record<string, unknown> = {
-                name: trimmed,
-                description: newDeptDescription.trim(),
-                facility_id: hospitalId || '',
-            };
-
-            const res = await fetch('/api/proxy/departments', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-            });
-            if (res.ok) {
-                const dept = await res.json();
-                setDepartments(prev => [...prev, normalizeDepartment(dept)]);
-                showToast(`${trimmed} added`);
-                resetNewDepartmentForm();
-                setShowAddDept(false);
-            } else {
-                const err = await res.json().catch(() => ({} as { error?: string; detail?: string }));
-                showToast(String(err.error || err.detail || 'Failed to add department'));
-            }
-        } catch { showToast('Failed to add department'); }
-    };
 
     const updateDepartmentDetails = async () => {
         const d = departments.find(x => x.id === editingDept);
@@ -865,11 +862,49 @@ export default function DepartmentsManagement() {
         } catch { showToast('Failed to remove department'); }
     };
 
+    /** "Neither": a plain department, listed under Other Departments. */
+    const addOtherDepartment = async (name: string) => {
+        if (departments.some(d => nameKey(d.name) === nameKey(name))) {
+            showToast(`${name} is already under Other Departments`);
+            return;
+        }
+        const description = newUnitDescription.trim().slice(0, DEPARTMENT_DESCRIPTION_MAX_LENGTH);
+        setAddingUnit(true);
+        try {
+            const res = await fetch('/api/proxy/departments', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name, description, facility_id: hospitalId || '' }),
+            });
+            const raw = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(apiError(raw, 'Failed to add department'));
+            const dept = normalizeDepartment(raw);
+            setDepartments(prev => [...prev, dept]);
+            resetNewUnitForm();
+            setShowAddUnit(false);
+            setActiveTab('departments');
+            if (dept.id) { setEditingDept(dept.id); setDeptOpen(false); }
+            showToast(`${name} added to Other Departments`);
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Failed to add department');
+        } finally {
+            setAddingUnit(false);
+        }
+    };
+
     const addUnit = async () => {
         const name = newUnitName.trim();
         if (!name) return;
         if (name.length > DEPARTMENT_NAME_MAX_LENGTH) {
-            showToast(`Unit name must be ${DEPARTMENT_NAME_MAX_LENGTH} characters or fewer`);
+            showToast(`Name must be ${DEPARTMENT_NAME_MAX_LENGTH} characters or fewer`);
+            return;
+        }
+        if (units.some(u => nameKey(u.name) === nameKey(name))) {
+            showToast(`${name} is already under Primary Work Stations`);
+            return;
+        }
+        if (newUnitIsOther) {
+            await addOtherDepartment(name);
             return;
         }
         if (newUnitDescription.length > UNIT_DESCRIPTION_MAX_LENGTH) {
@@ -878,7 +913,7 @@ export default function DepartmentsManagement() {
         }
         const hasBeds = newUnitBedsAnswer;
         if (hasBeds === null) {
-            showToast('Say whether this unit/workstation has inpatient beds');
+            showToast('Choose inpatient beds, roster only, or neither');
             return;
         }
         if (hasBeds && !newUnitBuilding.trim()) {
@@ -889,11 +924,15 @@ export default function DepartmentsManagement() {
             showToast('Floor is required');
             return;
         }
-        if (!newUnitDepartmentId) {
-            showToast('Choose the department this belongs to');
-            return;
-        }
-        const rosterFields = unitRosterFieldsForApi(newUnitDepartmentId, newUnitRoomNames);
+        // Keep the link to a department of the same name (always the case when moving one here),
+        // which also takes it off Other Departments.
+        const linkedDeptId = newUnitFromDeptId
+            || departments.find(d => nameKey(d.name) === nameKey(name))?.id
+            || '';
+        const rosterFields = {
+            ...unitRoomsForApi(newUnitRoomNames),
+            ...(linkedDeptId ? { department_id: linkedDeptId } : {}),
+        };
         setAddingUnit(true);
         try {
             const postJson = async (path: string, body: Record<string, unknown>) => {
@@ -1190,6 +1229,42 @@ export default function DepartmentsManagement() {
         }
     };
 
+    /**
+     * Primary Work Stations -> Other Departments. The API has no "convert", so this makes sure a
+     * department of the same name exists, then deletes the unit (its rooms, beds and rosters).
+     */
+    const moveUnitToOther = useCallback(async (unitId: string): Promise<boolean> => {
+        const unit = unitsRef.current.find(u => u.id === unitId);
+        if (!unit) return false;
+        let dept = departments.find(d => nameKey(d.name) === nameKey(unit.name));
+        if (!dept) {
+            try {
+                const description = typeof unit.description === 'string' ? unit.description.trim().slice(0, DEPARTMENT_DESCRIPTION_MAX_LENGTH) : '';
+                const res = await fetch('/api/proxy/departments', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: unit.name, description, facility_id: hospitalId || '' }),
+                });
+                const raw = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    showToast(apiError(raw, 'Failed to add it to Other Departments'));
+                    return false;
+                }
+                const created = normalizeDepartment(raw);
+                dept = created;
+                setDepartments(prev => [...prev, created]);
+            } catch {
+                showToast('Failed to add it to Other Departments');
+                return false;
+            }
+        }
+        if (!(await removeUnit(unitId))) return false;
+        showToast(`${unit.name} moved to Other Departments`);
+        setActiveTab('departments');
+        if (dept.id) { setEditingDept(dept.id); setDeptOpen(true); }
+        return true;
+    }, [departments, hospitalId, removeUnit, showToast]);
+
     const confirmPendingDelete = useCallback(async () => {
         const pending = pendingDelete;
         if (!pending || deleteInProgress) return;
@@ -1197,6 +1272,8 @@ export default function DepartmentsManagement() {
         try {
             if (pending.kind === 'department') {
                 await removeDepartment(pending.id);
+            } else if (pending.kind === 'move-to-other') {
+                if (!(await moveUnitToOther(pending.id))) return;
             } else {
                 const ok = await removeUnit(pending.id);
                 if (!ok) return;
@@ -1205,7 +1282,7 @@ export default function DepartmentsManagement() {
         } finally {
             setDeleteInProgress(false);
         }
-    }, [pendingDelete, deleteInProgress, removeUnit]);
+    }, [pendingDelete, deleteInProgress, removeUnit, moveUnitToOther]);
 
     /** Helix API has no POST /departments/{id}/floors — floor count is updated incrementally on the department (PUT). */
     const putDepartmentFloorCount = async (deptId: string, nextCount: number): Promise<boolean> => {
@@ -1381,13 +1458,13 @@ export default function DepartmentsManagement() {
                             type="button"
                             className="du-rail__item"
                             aria-current={activeTab === 'departments' ? 'page' : undefined}
-                            onClick={() => setActiveTab('departments')}
+                            onClick={() => { setActiveTab('departments'); setDeptOpen(false); }}
                         >
                             <span className="du-rail__text">
                                 <span className="du-rail__label">Other Departments</span>
                                 <span className="du-rail__hint">Department list and details</span>
                             </span>
-                            <span className="du-rail__count">{departments.length}</span>
+                            <span className="du-rail__count">{otherDepartments.length}</span>
                         </button>
                     </nav>
 
@@ -1408,41 +1485,96 @@ export default function DepartmentsManagement() {
                                         <div className="au-head">
                                             <span className="au-head__icon"><span className="material-icons-round" style={{ fontSize: 22 }}>add_business</span></span>
                                             <div>
-                                                <h2>Add unit/workstation</h2>
-                                                <p>{schedulingOnly ? 'Add a workstation that staff rosters can be built for.' : 'Add a ward with inpatient beds, or a workstation that only needs staff rosters.'}</p>
+                                                <h2>{newUnitFromDeptId ? `Move ${newUnitName} to Primary Work Stations` : 'Add department/unit/ward'}</h2>
+                                                <p>
+                                                    {newUnitFromDeptId
+                                                        ? 'Say whether it has inpatient beds or a roster only. It then leaves Other Departments.'
+                                                        : 'Anything with inpatient beds or a staff roster goes under Primary Work Stations. Everything else goes under Other Departments.'}
+                                                </p>
                                             </div>
                                         </div>
 
-                                        {!schedulingOnly && (
-                                            <div className="au-step" data-done={newUnitBedsAnswer !== null || undefined}>
-                                                <span className="au-step__dot" aria-hidden>{newUnitBedsAnswer !== null ? <span className="material-icons-round" style={{ fontSize: 15 }}>check</span> : 1}</span>
-                                                <div className="au-step__body">
-                                                <p className="au-q" id="au-beds-q">Does this unit/workstation have inpatient beds?</p>
-                                                <div className="au-choices" role="radiogroup" aria-labelledby="au-beds-q">
-                                                    {([
-                                                        { value: true, icon: 'bed', title: 'Yes, it has inpatient beds', desc: 'A ward or unit. Shows in bed management and gets staff rosters.' },
-                                                        { value: false, icon: 'badge', title: 'No, workstation only', desc: 'OPD, lab, pharmacy and similar. Used for staff rosters only.' },
-                                                    ] as const).map(choice => (
-                                                        <button
-                                                            key={String(choice.value)}
-                                                            type="button"
-                                                            role="radio"
-                                                            aria-checked={newUnitHasInpatientBeds === choice.value}
-                                                            className="au-choice"
-                                                            onClick={() => setNewUnitHasInpatientBeds(choice.value)}
-                                                        >
-                                                            <span className="au-choice__icon"><span className="material-icons-round" style={{ fontSize: 20 }}>{choice.icon}</span></span>
-                                                            <span style={{ paddingRight: 22 }}>
-                                                                <span className="au-choice__title">{choice.title}</span>
-                                                                <span className="au-choice__desc">{choice.desc}</span>
-                                                            </span>
-                                                            <span className="au-choice__check" aria-hidden>
-                                                                {newUnitHasInpatientBeds === choice.value && <span className="material-icons-round" style={{ fontSize: 13 }}>check</span>}
-                                                            </span>
-                                                        </button>
-                                                    ))}
+                                        <div className="au-step" data-done={newUnitHasInpatientBeds !== null || undefined}>
+                                            <span className="au-step__dot" aria-hidden>{newUnitHasInpatientBeds !== null ? <span className="material-icons-round" style={{ fontSize: 15 }}>check</span> : 1}</span>
+                                            <div className="au-step__body">
+                                            <p className="au-q" id="au-beds-q">Does it have inpatient beds or a staff roster?</p>
+                                            {(() => {
+                                                const choices = ([
+                                                    { value: true, icon: 'bed', title: 'Inpatient beds', desc: 'A ward or unit. Shows in bed management and gets staff rosters.' },
+                                                    { value: false, icon: 'badge', title: 'Roster only', desc: 'OPD, lab, pharmacy and similar. Staff rosters, no beds.' },
+                                                    { value: 'other', icon: 'domain', title: 'Neither', desc: 'No beds and no roster, e.g. Administration. Goes under Other Departments.' },
+                                                ] as const).filter(choice => !(choice.value === true && schedulingOnly) && !(choice.value === 'other' && newUnitFromDeptId));
+                                                return (
+                                                    <div className="au-choices" role="radiogroup" aria-labelledby="au-beds-q" style={{ '--au-choice-cols': choices.length } as React.CSSProperties}>
+                                                        {choices.map(choice => (
+                                                            <button
+                                                                key={String(choice.value)}
+                                                                type="button"
+                                                                role="radio"
+                                                                aria-checked={newUnitHasInpatientBeds === choice.value}
+                                                                className="au-choice"
+                                                                onClick={() => setNewUnitHasInpatientBeds(choice.value)}
+                                                            >
+                                                                <span className="au-choice__icon"><span className="material-icons-round" style={{ fontSize: 20 }}>{choice.icon}</span></span>
+                                                                <span style={{ paddingRight: 22 }}>
+                                                                    <span className="au-choice__title">{choice.title}</span>
+                                                                    <span className="au-choice__desc">{choice.desc}</span>
+                                                                </span>
+                                                                <span className="au-choice__check" aria-hidden>
+                                                                    {newUnitHasInpatientBeds === choice.value && <span className="material-icons-round" style={{ fontSize: 13 }}>check</span>}
+                                                                </span>
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                );
+                                            })()}
+                                            </div>
+                                        </div>
+
+                                        {newUnitIsOther && (
+                                            <div className="au-step au-step--last" data-done={!!newUnitName.trim() || undefined}>
+                                            <span className="au-step__dot" aria-hidden>{newUnitName.trim() ? <span className="material-icons-round" style={{ fontSize: 15 }}>check</span> : 2}</span>
+                                            <section className="au-card au-step__body">
+                                                <div className="au-card__head">
+                                                    <span className="au-card__chip"><span className="material-icons-round" style={{ fontSize: 17 }}>domain</span></span>
+                                                    <div>
+                                                        <h3 className="au-card__title">Department information</h3>
+                                                        <p className="au-card__desc">Listed under Other Departments. It has no beds or rosters. You can move it to Primary Work Stations later.</p>
+                                                    </div>
                                                 </div>
+                                                <div className="au-card__body">
+                                                    <div className="au-grid">
+                                                        <div className="au-field">
+                                                            <label className="au-label" htmlFor="new-other-name">
+                                                                <span>Department name<em>*</em></span>
+                                                                <small>{newUnitName.length}/{DEPARTMENT_NAME_MAX_LENGTH}</small>
+                                                            </label>
+                                                            <input
+                                                                id="new-other-name"
+                                                                className="input"
+                                                                placeholder="e.g. Administration, Human Resources"
+                                                                value={newUnitName}
+                                                                maxLength={DEPARTMENT_NAME_MAX_LENGTH}
+                                                                onChange={e => setNewUnitName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
+                                                            />
+                                                        </div>
+                                                        <div className="au-field au-span">
+                                                            <label className="au-label" htmlFor="new-other-desc">
+                                                                <span>Description <span className="au-optional">(optional)</span></span>
+                                                                <small>{newUnitDescription.length}/{DEPARTMENT_DESCRIPTION_MAX_LENGTH}</small>
+                                                            </label>
+                                                            <textarea
+                                                                id="new-other-desc"
+                                                                className="input"
+                                                                placeholder="What this department does"
+                                                                value={newUnitDescription}
+                                                                maxLength={DEPARTMENT_DESCRIPTION_MAX_LENGTH}
+                                                                onChange={e => setNewUnitDescription(e.target.value.slice(0, DEPARTMENT_DESCRIPTION_MAX_LENGTH))}
+                                                            />
+                                                        </div>
+                                                    </div>
                                                 </div>
+                                            </section>
                                             </div>
                                         )}
 
@@ -1468,6 +1600,7 @@ export default function DepartmentsManagement() {
                                                             className="input"
                                                             placeholder="e.g. Labour & Delivery Unit"
                                                             value={newUnitName}
+                                                            readOnly={!!newUnitFromDeptId}
                                                             maxLength={DEPARTMENT_NAME_MAX_LENGTH}
                                                             onChange={e => setNewUnitName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
                                                         />
@@ -1504,6 +1637,7 @@ export default function DepartmentsManagement() {
                                                             customEntryTitle="Custom building"
                                                             customEntryHint="Not listed? Type here, then Enter."
                                                             customPlaceholder="Type building — Enter"
+                                                            customMaxLength={BUILDING_NAME_MAX_LENGTH}
                                                             style={AU_SELECT_STYLE}
                                                             maxH={280}
                                                         />
@@ -1581,8 +1715,8 @@ export default function DepartmentsManagement() {
                                         )}
 
                                         {newUnitBedsAnswer !== null && (
-                                            <div className="au-step au-step--last" data-done={(newUnitRosterReady && !!newUnitName.trim()) || undefined}>
-                                            <span className="au-step__dot" aria-hidden>{newUnitRosterReady && newUnitName.trim() ? <span className="material-icons-round" style={{ fontSize: 15 }}>check</span> : (schedulingOnly ? 1 : newUnitBedsAnswer ? 3 : 2)}</span>
+                                            <div className="au-step au-step--last" data-done={!!newUnitName.trim() || undefined}>
+                                            <span className="au-step__dot" aria-hidden>{newUnitName.trim() ? <span className="material-icons-round" style={{ fontSize: 15 }}>check</span> : (newUnitBedsAnswer ? 3 : 2)}</span>
                                             <section className="au-card au-step__body">
                                                 <div className="au-card__head">
                                                     <span className="au-card__chip"><span className="material-icons-round" style={{ fontSize: 17 }}>groups</span></span>
@@ -1593,34 +1727,24 @@ export default function DepartmentsManagement() {
                                                 </div>
                                                 <div className="au-card__body">
                                                     <div className="au-grid">
-                                                        {!newUnitBedsAnswer && (
                                                             <div className="au-field">
                                                                 <label className="au-label" htmlFor="new-workstation-name">
-                                                                    <span>Unit/ward/department name<em>*</em></span>
+                                                                    <span>{newUnitBedsAnswer ? 'Workstation name' : 'Unit/ward/department name'}<em>*</em></span>
                                                                     <small>{newUnitName.length}/{DEPARTMENT_NAME_MAX_LENGTH}</small>
                                                                 </label>
                                                                 <input
                                                                     id="new-workstation-name"
                                                                     className="input"
-                                                                    placeholder="e.g. OPD, Laboratory, Pharmacy"
+                                                                    placeholder={newUnitBedsAnswer ? 'e.g. Male Medical Ward' : 'e.g. OPD, Laboratory, Pharmacy'}
                                                                     value={newUnitName}
+                                                                    readOnly={!!newUnitFromDeptId}
                                                                     maxLength={DEPARTMENT_NAME_MAX_LENGTH}
                                                                     onChange={e => setNewUnitName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
                                                                 />
+                                                                {newUnitBedsAnswer && (
+                                                                    <small className="au-help">This is the name staff see when they sign up and in the scheduling app. It&apos;s the same as the unit name above.</small>
+                                                                )}
                                                             </div>
-                                                        )}
-                                                        <div className="au-field">
-                                                            <span className="au-label"><span>Department<em>*</em></span></span>
-                                                            <CustomSelect
-                                                                value={newUnitDepartmentId}
-                                                                onChange={setNewUnitDepartmentId}
-                                                                options={departments.map(dept => ({ label: dept.name, value: dept.id }))}
-                                                                placeholder={departments.length ? 'Select a department' : 'Add a department first'}
-                                                                disabled={!departments.length}
-                                                                style={AU_SELECT_STYLE}
-                                                                maxH={280}
-                                                            />
-                                                        </div>
                                                     </div>
                                                     <div className="au-rooms-head">
                                                         <div className="au-row__label">Rooms, cubicles or offices <span className="au-optional">(optional)</span></div>
@@ -1680,12 +1804,15 @@ export default function DepartmentsManagement() {
                                                         <span className="material-icons-round" style={{ fontSize: 16, color: 'var(--success)' }}>check_circle</span>
                                                         <span>
                                                             <strong>{newUnitName.trim()}</strong>
-                                                            {' · '}{newUnitBedsAnswer ? 'Unit with beds' : 'Workstation'}
-                                                            {' · '}{departments.find(dept => dept.id === newUnitDepartmentId)?.name}
-                                                            {' · '}{newUnitRoomNames.length ? `${newUnitRoomNames.length} room${newUnitRoomNames.length === 1 ? '' : 's'}` : 'No rooms'}
+                                                            {newUnitIsOther ? ' · Other Departments' : (
+                                                                <>
+                                                                    {' · '}{newUnitBedsAnswer ? 'Unit with beds' : 'Roster only'}
+                                                                    {' · '}{newUnitRoomNames.length ? `${newUnitRoomNames.length} room${newUnitRoomNames.length === 1 ? '' : 's'}` : 'No rooms'}
+                                                                </>
+                                                            )}
                                                         </span>
                                                     </>
-                                                ) : newUnitBedsAnswer === null ? 'Choose whether it has inpatient beds to continue.' : 'Fill in the required fields (*) to continue.'}
+                                                ) : newUnitHasInpatientBeds === null ? (newUnitFromDeptId ? 'Choose inpatient beds or roster only to continue.' : 'Choose inpatient beds, roster only or neither to continue.') : 'Fill in the required fields (*) to continue.'}
                                             </span>
                                             <button
                                                 type="button"
@@ -1701,7 +1828,11 @@ export default function DepartmentsManagement() {
                                                 onClick={addUnit}
                                                 disabled={!newUnitReady || addingUnit}
                                             >
-                                                {addingUnit ? 'Adding…' : newUnitBedsAnswer === false ? 'Add workstation' : 'Add unit'}
+                                                {addingUnit
+                                                    ? (newUnitFromDeptId ? 'Moving…' : 'Adding…')
+                                                    : newUnitFromDeptId ? 'Move to Primary Work Stations'
+                                                    : newUnitIsOther ? 'Add department'
+                                                    : newUnitBedsAnswer === false ? 'Add workstation' : 'Add unit'}
                                             </button>
                                             </div>
                                         </div>
@@ -1713,6 +1844,15 @@ export default function DepartmentsManagement() {
                                                 <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>{editUnit.name}</h2>
                                                 <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '6px 0 0' }}>Edit unit/workstation details</p>
                                             </div>
+                                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                            <button
+                                                type="button"
+                                                className="btn btn-secondary btn-sm"
+                                                onClick={() => setPendingDelete({ kind: 'move-to-other', id: editUnit.id, label: editUnit.name })}
+                                            >
+                                                <span className="material-icons-round" style={{ fontSize: 14 }}>drive_file_move</span>
+                                                Move to Other Departments
+                                            </button>
                                             <button
                                                 type="button"
                                                 className="btn btn-danger btn-sm"
@@ -1721,6 +1861,7 @@ export default function DepartmentsManagement() {
                                                 <span className="material-icons-round" style={{ fontSize: 14 }}>delete</span>
                                                 Delete unit/workstation
                                             </button>
+                                            </div>
                                         </div>
 
                                         <div className="card" style={{ padding: '16px 18px', margin: 0, background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', opacity: unitDetailLoading ? 0.88 : 1, transition: 'opacity 0.15s', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
@@ -1772,6 +1913,7 @@ export default function DepartmentsManagement() {
                                                         customEntryTitle="Custom building"
                                                         customEntryHint="Not listed? Type here, then Enter."
                                                         customPlaceholder="Type building — Enter"
+                                                            customMaxLength={BUILDING_NAME_MAX_LENGTH}
                                                         style={{ width: '100%', height: 40, fontSize: 13 }}
                                                         maxH={280}
                                                     />
@@ -2271,204 +2413,30 @@ export default function DepartmentsManagement() {
                         </section>
                         )
                     ) : (
-                    <div
-                        className="fade-in card dept-card"
-                        style={{
-                            flex: 1,
-                            minHeight: 0,
-                            width: '100%',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            overflow: 'hidden',
-                            padding: 0,
-                        }}
-                    >
-                        {/* Toolbar — column + gap avoids wrapped controls overlapping the search row */}
-                        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)', flexShrink: 0 }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                                    <div style={{ minWidth: 0 }}>
-                                        <h2 className="du-card__title">Other Departments</h2>
-                                        <p className="du-card__count">
-                                            <strong>{departments.length} department{departments.length !== 1 ? 's' : ''}</strong>
-                                            {deptSearch.trim() ? `, ${filteredDepartments.length} shown` : ''}
-                                        </p>
-                                    </div>
-                                            <button
-                                                type="button"
-                                                className="btn btn-primary btn-sm"
-                                                onClick={() => {
-                                                    if (showAddDept) resetNewDepartmentForm();
-                                                    setShowAddDept(!showAddDept);
-                                                }}
-                                                style={{ flexShrink: 0 }}
-                                            >
-                                                <span className="material-icons-round" style={{ fontSize: 14 }}>{showAddDept ? 'close' : 'add'}</span>
-                                                {showAddDept ? 'Cancel' : 'Add Department'}
-                                            </button>
-                                </div>
-
-                                {showAddDept && (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignSelf: 'stretch', maxWidth: 640 }}>
-                                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                            <input
-                                                className="input"
-                                                placeholder="Department name"
-                                                value={newDeptName}
-                                                maxLength={DEPARTMENT_NAME_MAX_LENGTH}
-                                                onChange={e => setNewDeptName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
-                                                onKeyDown={e => e.key === 'Enter' && !e.shiftKey && addDepartment()}
-                                                style={{ fontSize: 13, flex: '1 1 220px', minWidth: 160, maxWidth: '100%', boxSizing: 'border-box' }}
-                                                aria-describedby="dept-name-limit-hint"
-                                            />
-                                            <span style={{ fontSize: 11, color: 'var(--text-muted)', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }} id="dept-name-limit-hint">
-                                                {newDeptName.length}/{DEPARTMENT_NAME_MAX_LENGTH}
-                                            </span>
-                                            <button type="button" className="btn btn-primary btn-sm" onClick={addDepartment} disabled={!newDeptName.trim()} style={{ flexShrink: 0 }}>Add</button>
-                                        </div>
-                                        <div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
-                                                <span className="label" style={{ marginBottom: 0 }}>Description</span>
-                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                                                    {newDeptDescription.length}/{DEPARTMENT_DESCRIPTION_MAX_LENGTH}
-                                                </span>
-                                            </div>
-                                            <textarea
-                                                className="input"
-                                                value={newDeptDescription}
-                                                maxLength={DEPARTMENT_DESCRIPTION_MAX_LENGTH}
-                                                onChange={e => setNewDeptDescription(e.target.value.slice(0, DEPARTMENT_DESCRIPTION_MAX_LENGTH))}
-                                                rows={2}
-                                                style={{
-                                                    fontSize: 13,
-                                                    minHeight: 52,
-                                                    resize: 'vertical',
-                                                    boxSizing: 'border-box',
-                                                    width: '100%',
-                                                    maxWidth: '100%',
-                                                    minWidth: 0,
-                                                    overflowWrap: 'anywhere',
-                                                    wordBreak: 'break-word',
-                                                }}
-                                            />
-                                        </div>
-                                    </div>
-                                )}
-                                <div style={{ position: 'relative', width: '100%' }}>
-                                    <span className="material-icons-round" style={{
-                                        position: 'absolute',
-                                        left: 10,
-                                        top: '50%',
-                                        transform: 'translateY(-50%)',
-                                        fontSize: 18,
-                                        color: 'var(--text-muted)',
-                                        pointerEvents: 'none',
-                                        zIndex: 1,
-                                    }}>search</span>
-                                    <input
-                                        className="input"
-                                        type="text"
-                                        placeholder="Search by department…"
-                                        value={deptSearch}
-                                        onChange={e => setDeptSearch(e.target.value)}
-                                        style={{ fontSize: 13, paddingLeft: 38, height: 40, width: '100%', boxSizing: 'border-box' }}
-                                    />
-                                    {deptSearch ? (
-                                        <button
-                                            type="button"
-                                            onClick={() => setDeptSearch('')}
-                                            style={{
-                                                position: 'absolute',
-                                                right: 8,
-                                                top: '50%',
-                                                transform: 'translateY(-50%)',
-                                                background: 'none',
-                                                border: 'none',
-                                                cursor: 'pointer',
-                                                padding: 4,
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                color: 'var(--text-muted)',
-                                                zIndex: 1,
-                                            }}
-                                        >
-                                            <span className="material-icons-round" style={{ fontSize: 18 }}>close</span>
-                                        </button>
-                                    ) : null}
-                                </div>
+                    deptOpen && editDept ? (
+                        <div className="card dept-card du-detail">
+                            <div className="du-detail__bar">
+                                <button type="button" className="du-back" onClick={() => setDeptOpen(false)}>
+                                    <span className="material-icons-round" aria-hidden>arrow_back</span>
+                                    Other Departments
+                                </button>
                             </div>
-                        </div>
-
-                        {/* Master–detail: fills remaining viewport */}
-                        <div
-                            style={{
-                                flex: 1,
-                                minHeight: 0,
-                                display: 'grid',
-                                gridTemplateColumns: 'minmax(280px, min(32vw, 380px)) 1fr',
-                                overflow: 'hidden',
-                            }}
-                        >
-                            <aside
-                                style={{
-                                    borderRight: '1px solid var(--border-subtle)',
-                                    background: 'var(--surface-2)',
-                                    minHeight: 0,
-                                    overflowY: 'auto',
-                                    padding: '10px 12px',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: 4,
-                                }}
-                            >
-                                {filteredDepartments.map(d => (
-                                        <button
-                                        key={d.id}
-                                        type="button"
-                                            onClick={() => { setEditingDept(d.id); }}
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 10,
-                                            padding: '10px 12px',
-                                            borderRadius: 'var(--radius-md)',
-                                            cursor: 'pointer',
-                                            textAlign: 'left',
-                                            width: '100%',
-                                            border: `1px solid ${editingDept === d.id ? 'var(--helix-primary)' : 'transparent'}`,
-                                            background: editingDept === d.id ? 'var(--surface-card)' : 'transparent',
-                                            boxShadow: editingDept === d.id ? '0 1px 3px rgba(30,58,95,0.08)' : 'none',
-                                            transition: 'all 0.15s',
-                                        }}
-                                    >
-                                        <span className="material-icons-round" style={{ fontSize: 18, color: editingDept === d.id ? 'var(--helix-primary)' : 'var(--text-muted)', flexShrink: 0 }}>domain</span>
-                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.name}</div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                {d.description || 'Department'}
-                                            </div>
-                                        </div>
-                                    </button>
-                                ))}
-                                {departments.length === 0 && (
-                                    <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>No departments yet. Use Add Department above.</div>
-                                )}
-                                {departments.length > 0 && filteredDepartments.length === 0 && (
-                                    <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>
-                                        <span className="material-icons-round" style={{ fontSize: 28, display: 'block', marginBottom: 8, color: 'var(--text-disabled)' }}>search_off</span>
-                                        No matches — try another search
-                                    </div>
-                                )}
-                            </aside>
-
                             <section style={{ minHeight: 0, overflowY: 'auto', padding: '20px 24px 28px', minWidth: 0, background: 'var(--surface-card)' }}>
-                                {editDept ? (
                                     <div className="fade-in" key={editDept.id} style={{ minWidth: 0, maxWidth: '100%' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
                                             <div style={{ flex: 1, minWidth: 0 }}>
                                                 <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>{editDept.name}</h2>
                                                 <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '6px 0 0' }}>Edit department details</p>
                                             </div>
+                                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                            <button
+                                                type="button"
+                                                className="btn btn-secondary btn-sm"
+                                                onClick={() => startMoveToPrimary(editDept)}
+                                            >
+                                                <span className="material-icons-round" style={{ fontSize: 14 }}>drive_file_move</span>
+                                                Move to Primary Work Stations
+                                            </button>
                                             <button
                                                 type="button"
                                                 className="btn btn-danger btn-sm"
@@ -2477,6 +2445,7 @@ export default function DepartmentsManagement() {
                                                 <span className="material-icons-round" style={{ fontSize: 14 }}>delete</span>
                                                 Remove department
                                             </button>
+                                            </div>
                                         </div>
 
                                         <div className="card" style={{ padding: '16px 18px', margin: '0 0 24px', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', opacity: detailLoading ? 0.88 : 1, transition: 'opacity 0.15s', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
@@ -2575,38 +2544,200 @@ export default function DepartmentsManagement() {
                                         </div>
 
                                     </div>
-                                ) : (
-                                    <div
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            minHeight: 280,
-                                            padding: 32,
-                                            borderRadius: 'var(--radius-md)',
-                                            border: '1px dashed var(--border-default)',
-                                            background: 'var(--surface-2)',
-                                        }}
-                                    >
-                                        <div style={{ textAlign: 'center', maxWidth: 360, color: 'var(--text-muted)' }}>
-                                            <span className="material-icons-round" style={{ fontSize: 40, color: 'var(--text-disabled)', marginBottom: 12, display: 'block' }}>touch_app</span>
-                                            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>Choose a department</div>
-                                            <div style={{ fontSize: 13, lineHeight: 1.5 }}>Select a department on the left to edit details.</div>
-                                        </div>
-                                    </div>
-                                )}
                             </section>
                         </div>
-                    </div>
+                    ) : (
+                        <section className="settings-section du-card" aria-labelledby="du-depts-title">
+                            <header className="du-card__head">
+                                <div style={{ minWidth: 0 }}>
+                                    <h2 className="du-card__title" id="du-depts-title">Other Departments</h2>
+                                    <p className="du-card__count">
+                                        <strong>{otherDepartments.length} department{otherDepartments.length !== 1 ? 's' : ''}</strong>: no inpatient beds and no roster
+                                    </p>
+                                </div>
+                                <div className="du-card__actions">
+                                    <button type="button" className="btn btn-primary" onClick={openAddForm}>
+                                        <span className="material-icons-round" aria-hidden>add</span>
+                                        Add department
+                                    </button>
+                                </div>
+                            </header>
+
+                            {otherDepartments.length > 0 ? (
+                                <div className="du-filters">
+                                    <div className="du-search">
+                                        <span className="material-icons-round" aria-hidden>search</span>
+                                        <input
+                                            className="input"
+                                            type="text"
+                                            placeholder="Search by name"
+                                            aria-label="Search departments by name"
+                                            value={deptSearch}
+                                            onChange={e => setDeptSearch(e.target.value)}
+                                        />
+                                        {deptSearch ? (
+                                            <button type="button" className="du-search__clear" aria-label="Clear search" onClick={() => setDeptSearch('')}>
+                                                <span className="material-icons-round" style={{ fontSize: 17 }}>close</span>
+                                            </button>
+                                        ) : null}
+                                    </div>
+                                    {deptSearch.trim() ? (
+                                        <span className="du-filters__result">
+                                            {filteredDepartments.length} of {otherDepartments.length} shown
+                                            <button type="button" className="du-link" onClick={() => setDeptSearch('')}>Clear</button>
+                                        </span>
+                                    ) : null}
+                                </div>
+                            ) : null}
+
+                            {loading && departments.length === 0 ? (
+                                <div className="du-empty">
+                                    <p className="du-empty__text" style={{ margin: '0 auto' }}>Loading departments…</p>
+                                </div>
+                            ) : otherDepartments.length === 0 ? (
+                                <div className="du-empty">
+                                    <p className="du-empty__title">No other departments yet</p>
+                                    <p className="du-empty__text">Departments with no inpatient beds and no roster, such as Administration, are listed here.</p>
+                                    <button type="button" className="btn btn-primary" onClick={openAddForm}>
+                                        <span className="material-icons-round" style={{ fontSize: 17 }} aria-hidden>add</span>
+                                        Add department
+                                    </button>
+                                </div>
+                            ) : filteredDepartments.length === 0 ? (
+                                <div className="du-empty">
+                                    <p className="du-empty__title">Nothing matches</p>
+                                    <p className="du-empty__text">No department fits this search.</p>
+                                    <button type="button" className="btn btn-secondary" onClick={() => setDeptSearch('')}>Clear search</button>
+                                </div>
+                            ) : (
+                                <div className="du-table-wrap">
+                                    <table className="du-table">
+                                        <colgroup>
+                                            <col className="du-w-dname" />
+                                            <col />
+                                            <col className="du-w-linked" />
+                                            <col className="du-w-staff" />
+                                            <col className="du-w-menu" />
+                                        </colgroup>
+                                        <thead>
+                                            <tr>
+                                                <th scope="col" className="du-th-name">Name</th>
+                                                <th scope="col">Description</th>
+                                                <th scope="col">Workstations under it</th>
+                                                <th scope="col" className="du-col-num">Staff</th>
+                                                <th scope="col"><span className="sr-only">Actions</span></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {filteredDepartments.map(d => {
+                                                const linked = unitsPerDept.get(d.id) || 0;
+                                                const openDept = () => { setRowMenu(null); setEditingDept(d.id); setDeptOpen(true); };
+                                                return (
+                                                    <tr
+                                                        key={d.id}
+                                                        className="du-row"
+                                                        data-menu-open={(rowMenu?.kind === 'dept' && rowMenu.id === d.id) || undefined}
+                                                        onClick={openDept}
+                                                    >
+                                                        <td>
+                                                            <div className="du-name">
+                                                                <span className="du-chev" aria-hidden />
+                                                                <span className="du-name__main">
+                                                                    <button type="button" className="du-name__btn" onClick={e => { e.stopPropagation(); openDept(); }}>
+                                                                        {d.name}
+                                                                    </button>
+                                                                </span>
+                                                            </div>
+                                                        </td>
+                                                        <td>
+                                                            {d.description.trim()
+                                                                ? <span className="du-desc" title={d.description}>{d.description}</span>
+                                                                : <span className="du-muted">No description</span>}
+                                                        </td>
+                                                        <td>{linked > 0 ? linked : <span className="du-muted">None</span>}</td>
+                                                        <td className="du-col-num">
+                                                            {typeof d.member_count === 'number'
+                                                                ? (d.member_count === 0 ? <span className="du-muted">0</span> : d.member_count)
+                                                                : <span className="du-muted">—</span>}
+                                                        </td>
+                                                        <td>
+                                                            <button
+                                                                type="button"
+                                                                className="du-more"
+                                                                aria-haspopup="menu"
+                                                                aria-expanded={rowMenu?.kind === 'dept' && rowMenu.id === d.id}
+                                                                aria-label={`Actions for ${d.name}`}
+                                                                onClick={e => {
+                                                                    e.stopPropagation();
+                                                                    if (rowMenu?.kind === 'dept' && rowMenu.id === d.id) { setRowMenu(null); return; }
+                                                                    const r = e.currentTarget.getBoundingClientRect();
+                                                                    const below = r.bottom + 4;
+                                                                    setRowMenu({
+                                                                        id: d.id,
+                                                                        kind: 'dept',
+                                                                        left: Math.max(8, r.right - 228),
+                                                                        top: below + 130 > window.innerHeight ? Math.max(8, r.top - 124) : below,
+                                                                    });
+                                                                }}
+                                                            >
+                                                                <span className="material-icons-round" aria-hidden>more_horiz</span>
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </section>
+                    )
                     )}
                     </div>
                 </main>
             </div>
-            {rowMenu ? (
+            {rowMenu?.kind === 'dept' ? (() => {
+                const dept = departments.find(d => d.id === rowMenu.id);
+                if (!dept) return null;
+                return (
+                    <div className="du-menu" role="menu" style={{ top: rowMenu.top, left: rowMenu.left, width: 228 }}>
+                        <button type="button" role="menuitem" className="du-menu__item" onClick={() => { setRowMenu(null); setEditingDept(dept.id); setDeptOpen(true); }}>
+                            <span className="material-icons-round" aria-hidden>edit</span>
+                            Edit
+                        </button>
+                        <button type="button" role="menuitem" className="du-menu__item" onClick={() => { setRowMenu(null); startMoveToPrimary(dept); }}>
+                            <span className="material-icons-round" aria-hidden>drive_file_move</span>
+                            Move to Primary Work Stations
+                        </button>
+                        <button
+                            type="button"
+                            role="menuitem"
+                            className="du-menu__item du-menu__item--danger"
+                            onClick={() => { setRowMenu(null); setPendingDelete({ kind: 'department', id: dept.id, label: dept.name }); }}
+                        >
+                            <span className="material-icons-round" aria-hidden>delete</span>
+                            Delete
+                        </button>
+                    </div>
+                );
+            })() : rowMenu ? (
                 <div className="du-menu" role="menu" style={{ top: rowMenu.top, left: rowMenu.left }}>
                     <button type="button" role="menuitem" className="du-menu__item" onClick={() => openUnit(rowMenu.id)}>
                         <span className="material-icons-round" aria-hidden>edit</span>
                         Edit
+                    </button>
+                    <button
+                        type="button"
+                        role="menuitem"
+                        className="du-menu__item"
+                        onClick={() => {
+                            const unit = units.find(u => u.id === rowMenu.id);
+                            setRowMenu(null);
+                            if (unit) setPendingDelete({ kind: 'move-to-other', id: unit.id, label: unit.name });
+                        }}
+                    >
+                        <span className="material-icons-round" aria-hidden>drive_file_move</span>
+                        Move to Other Departments
                     </button>
                     <button
                         type="button"
@@ -2653,12 +2784,32 @@ export default function DepartmentsManagement() {
                         onClick={e => e.stopPropagation()}
                     >
                         <div id="departments-delete-confirm-title" style={{ fontSize: 17, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>
-                            Confirm deletion
+                            {pendingDelete.kind === 'move-to-other' ? 'Move to Other Departments' : 'Confirm deletion'}
                         </div>
                         <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5, margin: 0 }}>
                             {pendingDelete.kind === 'department' ? (
                                 <>Delete department <strong>{pendingDelete.label}</strong>? This cannot be undone.</>
-                            ) : (() => {
+                            ) : pendingDelete.kind === 'move-to-other' ? (() => {
+                                const unit = units.find(u => u.id === pendingDelete.id);
+                                const rooms = unit?.room_count || unit?.rooms?.length || 0;
+                                const beds = unit?.bed_count || 0;
+                                const occupied = unit?.occupied_count || 0;
+                                const staff = staffCounts?.get(pendingDelete.id) || 0;
+                                const parts = [
+                                    'its rosters',
+                                    rooms > 0 ? `${rooms} room${rooms === 1 ? '' : 's'}` : '',
+                                    beds > 0 ? `${beds} bed${beds === 1 ? '' : 's'}` : '',
+                                ].filter(Boolean);
+                                return (
+                                    <>
+                                        Move <strong>{pendingDelete.label}</strong> to Other Departments? It stops being a workstation, so {parts.join(', ')} are removed
+                                        {staff > 0 ? <>, and {staff} staff member{staff === 1 ? '' : 's'} lose it as a workstation</> : null}.
+                                        {occupied > 0
+                                            ? <> Free {occupied} occupied bed{occupied === 1 ? '' : 's'} first or the move will fail.</>
+                                            : <> This cannot be undone.</>}
+                                    </>
+                                );
+                            })() : (() => {
                                 const unit = units.find(u => u.id === pendingDelete.id);
                                 const rooms = unit?.room_count || unit?.rooms?.length || 0;
                                 const beds = unit?.bed_count || 0;
@@ -2683,7 +2834,9 @@ export default function DepartmentsManagement() {
                                 Cancel
                             </button>
                             <button type="button" className="btn btn-danger btn-sm" onClick={confirmPendingDelete} disabled={deleteInProgress}>
-                                {deleteInProgress ? 'Deleting…' : 'Delete'}
+                                {pendingDelete.kind === 'move-to-other'
+                                    ? (deleteInProgress ? 'Moving…' : 'Move')
+                                    : (deleteInProgress ? 'Deleting…' : 'Delete')}
                             </button>
                         </div>
                     </div>
