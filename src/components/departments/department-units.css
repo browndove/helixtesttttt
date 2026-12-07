@@ -1,0 +1,776 @@
+/* Department & Units page: left rail + units table. Plain Helix UI, no glass. */
+
+.du-shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+  padding: 20px 24px 24px;
+  overflow: hidden;
+  background: var(--bg-900);
+}
+
+/* ── Left rail ─────────────────────────────────────────── */
+.du-rail {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  overflow: hidden;
+}
+
+.du-rail__item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px 14px 18px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.du-rail__item + .du-rail__item {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.du-rail__item:hover {
+  background: var(--surface-hover);
+}
+
+.du-rail__item:focus-visible {
+  outline: 2px solid var(--helix-accent);
+  outline-offset: -2px;
+}
+
+.du-rail__item[aria-current='page'] {
+  background: #f2f5f9;
+}
+
+.du-rail__item[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--helix-primary);
+}
+
+.du-rail__text {
+  min-width: 0;
+}
+
+.du-rail__label {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+
+.du-rail__item[aria-current='page'] .du-rail__label {
+  color: var(--helix-primary);
+  font-weight: 700;
+}
+
+.du-rail__hint {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.du-rail__count {
+  flex-shrink: 0;
+  margin-top: 1px;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.du-rail__item[aria-current='page'] .du-rail__count {
+  color: var(--helix-primary);
+}
+
+/* ── Content column ────────────────────────────────────── */
+.du-content {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Units table card ──────────────────────────────────── */
+.du-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  container-type: inline-size;
+}
+
+.du-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  padding: 18px 22px 16px;
+  flex-shrink: 0;
+}
+
+.du-card__title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
+}
+
+.du-card__count {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.du-card__count strong {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.du-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.du-card__actions .btn {
+  height: 36px;
+  padding: 0 14px;
+}
+
+.du-card__actions .btn .material-icons-round {
+  font-size: 17px;
+}
+
+.du-card__actions .btn:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
+  background: var(--surface-2);
+}
+
+.du-card__actions .btn:disabled:hover {
+  background: var(--surface-2);
+  border-color: var(--border-default);
+}
+
+/* Tooltip for controls that aren't available yet (disabled buttons don't fire hover). */
+.du-tip {
+  position: relative;
+  display: inline-flex;
+}
+
+.du-tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--text-primary);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+  z-index: 5;
+}
+
+.du-tip:hover::after {
+  opacity: 1;
+}
+
+/* Search + filters */
+.du-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 0 22px 16px;
+  flex-shrink: 0;
+}
+
+.du-search {
+  position: relative;
+  flex: 1 1 240px;
+  min-width: 200px;
+  max-width: 360px;
+}
+
+.du-search > .material-icons-round {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 18px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.du-search .input {
+  width: 100%;
+  height: 38px;
+  padding-left: 36px;
+  padding-right: 34px;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.du-search__clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.du-search__clear:hover {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+
+.du-filters__result {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.du-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--helix-primary-light);
+  cursor: pointer;
+}
+
+.du-link:hover {
+  text-decoration: underline;
+}
+
+/* Table */
+.du-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border-default);
+}
+
+.du-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.du-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 38px;
+  padding: 0 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-default);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.du-table td {
+  height: 52px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--text-secondary);
+  vertical-align: middle;
+}
+
+.du-table th:first-child,
+.du-table td:first-child {
+  padding-left: 14px;
+}
+
+.du-table th:last-child,
+.du-table td:last-child {
+  padding-right: 14px;
+}
+
+.du-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.du-row {
+  cursor: pointer;
+  transition: background 0.1s ease;
+}
+
+.du-row:hover td,
+.du-row[data-menu-open] td {
+  background: var(--surface-hover);
+}
+
+.du-row[data-open] td {
+  border-bottom-color: transparent;
+}
+
+.du-col-num {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.du-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.du-chev {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.du-chev .material-icons-round {
+  font-size: 20px;
+  transition: transform 0.15s ease;
+}
+
+.du-chev[aria-expanded='true'] .material-icons-round {
+  transform: rotate(90deg);
+}
+
+button.du-chev:hover {
+  background: var(--bg-700);
+  color: var(--text-primary);
+}
+
+.du-name__main {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.du-name__btn {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: break-word;
+}
+
+.du-row:hover .du-name__btn {
+  color: var(--helix-primary);
+}
+
+.du-chev:focus-visible,
+.du-name__btn:focus-visible,
+.du-more:focus-visible,
+.du-link:focus-visible,
+.du-back:focus-visible,
+.du-menu__item:focus-visible {
+  outline: 2px solid var(--helix-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.du-code {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.du-type {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--surface-3);
+  color: var(--text-secondary);
+}
+
+.du-type--beds {
+  background: #e8f0fa;
+  color: #23507f;
+}
+
+.du-muted {
+  color: var(--text-disabled);
+}
+
+.du-more {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.du-more .material-icons-round {
+  font-size: 20px;
+}
+
+.du-more:hover,
+.du-more[aria-expanded='true'] {
+  background: var(--bg-700);
+  color: var(--text-primary);
+}
+
+.du-w-type { width: 128px; }
+.du-w-location { width: 196px; }
+.du-w-rosters { width: 116px; }
+.du-w-staff { width: 68px; }
+.du-w-menu { width: 50px; }
+
+.du-table th.du-th-name {
+  padding-left: 44px;
+}
+
+/* Tighter columns when the card itself is narrow (small windows), so names keep their room. */
+@container (max-width: 780px) {
+  .du-w-type { width: 116px; }
+  .du-w-location { width: 164px; }
+  .du-w-rosters { width: 100px; }
+  .du-w-staff { width: 56px; }
+  .du-w-menu { width: 46px; }
+
+  .du-table th,
+  .du-table td {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .du-table th.du-th-name {
+    padding-left: 44px;
+  }
+}
+
+/* Expanded rooms */
+.du-subrow td {
+  height: auto;
+  padding: 0 14px 12px 18px !important;
+  background: transparent;
+}
+
+.du-rooms {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.du-rooms__arrow {
+  margin-right: 10px;
+  font-size: 16px;
+  color: var(--text-disabled);
+}
+
+.du-room {
+  padding: 0 12px;
+  line-height: 1.3;
+  border-left: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+
+.du-rooms__arrow + .du-room {
+  padding-left: 0;
+  border-left: none;
+}
+
+/* Empty / loading */
+.du-empty {
+  padding: 56px 24px 64px;
+  text-align: center;
+  border-top: 1px solid var(--border-default);
+}
+
+.du-empty__title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.du-empty__text {
+  margin: 6px auto 16px;
+  max-width: 380px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* Row menu (fixed, so the table's scroll area can't clip it) */
+.du-menu {
+  position: fixed;
+  z-index: 1500;
+  width: 168px;
+  padding: 5px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.12), 0 1px 3px rgba(16, 24, 40, 0.06);
+}
+
+.du-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.du-menu__item .material-icons-round {
+  font-size: 17px;
+  color: var(--text-muted);
+}
+
+.du-menu__item:hover {
+  background: var(--surface-3);
+}
+
+.du-menu__item--danger,
+.du-menu__item--danger .material-icons-round {
+  color: var(--critical);
+}
+
+.du-menu__item--danger:hover {
+  background: var(--critical-bg);
+}
+
+/* ── Add / edit a unit (replaces the table, with a way back) ── */
+.du-detail {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0 !important;
+}
+
+.du-detail__bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+
+.du-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.du-back .material-icons-round {
+  font-size: 18px;
+}
+
+.du-back:hover {
+  background: var(--surface-3);
+  color: var(--helix-primary);
+}
+
+.du-detail > .dept-units-pane {
+  flex: 1;
+}
+
+/*
+ * Short or narrow screens: the page is normally locked to the window height with its panes
+ * scrolling inside. When there isn't room, let the page scroll instead; the add/edit pane
+ * keeps a usable height of its own (its footer sticks to the bottom of that pane).
+ */
+@media (max-height: 800px), (max-width: 1100px) {
+  .du-shell {
+    overflow-y: auto;
+    grid-template-rows: auto;
+  }
+
+  .du-content {
+    height: auto;
+    min-height: 100%;
+  }
+
+  .du-card {
+    max-height: none;
+  }
+
+  .du-table-wrap {
+    flex: none;
+    overflow-y: visible;
+  }
+
+  .dept-card {
+    flex: 1 0 auto !important;
+    overflow: visible !important;
+  }
+
+  .du-detail > .dept-units-pane {
+    flex: none;
+    height: max(560px, calc(100vh - 190px));
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  }
+}
+
+@media (max-width: 1100px) {
+  .du-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    gap: 16px;
+  }
+
+  .du-rail {
+    flex-direction: row;
+  }
+
+  .du-rail__item {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .du-rail__item + .du-rail__item {
+    border-top: none;
+    border-left: 1px solid var(--border-subtle);
+  }
+
+  .du-rail__item[aria-current='page']::before {
+    top: auto;
+    right: 0;
+    width: auto;
+    height: 2px;
+  }
+
+  .du-content {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .du-shell {
+    padding: 16px;
+  }
+
+  .du-rail__hint {
+    display: none;
+  }
+
+  .du-card__actions {
+    width: 100%;
+  }
+
+  .du-card__actions .btn-primary {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .du-search {
+    max-width: none;
+    flex-basis: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .du-chev .material-icons-round,
+  .du-row,
+  .du-tip::after {
+    transition: none;
+  }
+}

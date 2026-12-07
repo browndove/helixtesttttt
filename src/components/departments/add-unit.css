@@ -531,48 +531,6 @@
   }
 }
 
-/*
- * Short or narrow screens: the Departments page is normally locked to the window height with
- * its panes scrolling inside. When there isn't room, let the page scroll and give the
- * unit/workstation panes a usable height; on narrow screens stack the list above the form.
- */
-@media (max-height: 800px), (max-width: 1100px) {
-  .dept-main {
-    overflow-y: auto !important;
-  }
-
-  .dept-card {
-    flex: 1 0 auto !important;
-    overflow: visible !important;
-  }
-
-  .dept-units-grid {
-    flex: none !important;
-    height: max(560px, calc(100vh - 140px));
-    overflow: hidden;
-    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-  }
-}
-
-@media (max-width: 1100px) {
-  .dept-units-grid {
-    grid-template-columns: minmax(0, 1fr) !important;
-    grid-template-rows: auto minmax(0, 1fr);
-    height: auto;
-    overflow: visible;
-  }
-
-  .dept-units-grid > aside {
-    max-height: 240px;
-    border-right: none !important;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-
-  .dept-units-grid > section {
-    height: max(560px, calc(100vh - 140px));
-  }
-}
-
 .au-rooms-head {
   margin-top: 18px;
   padding-top: 16px;

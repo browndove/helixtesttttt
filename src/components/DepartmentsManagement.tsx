@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
+import { Fragment, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import TopBar from '@/components/TopBar';
 import { DEPARTMENT_DESCRIPTION_MAX_LENGTH, DEPARTMENT_NAME_MAX_LENGTH, UNIT_DESCRIPTION_MAX_LENGTH } from '@/lib/departmentName';
 import {
@@ -16,6 +16,9 @@ import { readCachedJson, writeCachedJson } from '@/lib/getJsonCache';
 import { API_ENDPOINTS } from '@/lib/config';
 import { appendFacilityIdForProxy } from '@/lib/facility-client';
 import './departments/add-unit.css';
+import './departments/department-units.css';
+import { fetchAllStaffPayload, STAFF_CACHE_LIST_KEY } from '@/lib/fetch-all-staff';
+import { parseStaffWorkstations } from '@/lib/staff-workstations';
 import { FACILITY_PRODUCT_EVENT, readCachedFacilityProduct, type FacilityProduct } from '@/lib/facility-product';
 import {
     GENDER_RESTRICTIONS,
@@ -29,6 +32,7 @@ import {
     parseFloor,
     wardTypeLabel,
     type Block,
+    type Room,
 } from '@/lib/bed-hierarchy';
 
 const DEPTS_PAGE_CACHE_TTL_MS = 120_000;
@@ -70,6 +74,41 @@ function unitBedLocationLabel(
     }
     return 'No location';
 }
+
+/** "Main Block, floor 2" for the units table; '' when the unit has no saved location. */
+function unitLocationText(
+    unit: Pick<UnitItem, 'block_id' | 'block_name' | 'floor_id' | 'floor_name'>,
+    blocks: Block[],
+): string {
+    const label = unitBedLocationLabel(unit, blocks);
+    if (label === 'No location') return '';
+    const [block, floor] = label.split(' · Floor ');
+    return floor ? `${block}, floor ${floor}` : block;
+}
+
+/** Building (block) name a unit sits in; '' when it has none. */
+function unitBuildingName(
+    unit: Pick<UnitItem, 'block_id' | 'block_name' | 'floor_id' | 'floor_name'>,
+    blocks: Block[],
+): string {
+    const label = unitBedLocationLabel(unit, blocks);
+    return label === 'No location' ? '' : label.split(' · Floor ')[0];
+}
+
+/** Room name as shown under a unit: "Room 2" for bare numbers/letters, the saved name otherwise. */
+function roomRosterLabel(room: Pick<Room, 'number' | 'name'>): string {
+    const number = room.number.trim();
+    const base = /^[\w-]{1,4}$/.test(number) ? `Room ${number}` : number;
+    return room.name ? `${base} (${room.name})` : base;
+}
+
+const UNIT_TYPE_FILTER_OPTIONS = [
+    { label: 'All types', value: 'all' },
+    { label: 'With beds', value: 'beds' },
+    { label: 'Workstation', value: 'workstation' },
+];
+
+const UNIT_FILTER_SELECT_STYLE: React.CSSProperties = { width: 172, height: 38, fontSize: 13 };
 
 function unitBedsSummary(unit: UnitItem): string {
     if (unitIsUnmapped(unit)) return 'Unmapped';
@@ -267,7 +306,7 @@ export default function DepartmentsManagement() {
     const [newDeptName, setNewDeptName] = useState('');
     const [newDeptDescription, setNewDeptDescription] = useState('');
     const [showAddDept, setShowAddDept] = useState(false);
-    const [activeTab, setActiveTab] = useState<'departments' | 'units'>('departments');
+    const [activeTab, setActiveTab] = useState<'departments' | 'units'>('units');
     const [newUnitName, setNewUnitName] = useState('');
     const [newUnitDescription, setNewUnitDescription] = useState('');
     const [newUnitCode, setNewUnitCode] = useState('');
@@ -286,8 +325,16 @@ export default function DepartmentsManagement() {
     const [showAddUnit, setShowAddUnit] = useState(false);
     const [units, setUnits] = useState<UnitItem[]>([]);
     const [unitsLoading, setUnitsLoading] = useState(false);
+    /** False until the first units response, so the table doesn't flash its empty state. */
+    const [unitsLoaded, setUnitsLoaded] = useState(false);
     const [addingUnit, setAddingUnit] = useState(false);
     const [unitsSearch, setUnitsSearch] = useState('');
+    const [unitTypeFilter, setUnitTypeFilter] = useState('all');
+    const [unitBuildingFilter, setUnitBuildingFilter] = useState('all');
+    const [expandedUnits, setExpandedUnits] = useState<Set<string>>(() => new Set());
+    const [rowMenu, setRowMenu] = useState<{ id: string; top: number; left: number } | null>(null);
+    /** Staff per unit id (anyone with the unit among their workstations); null until loaded. */
+    const [staffCounts, setStaffCounts] = useState<Map<string, number> | null>(null);
     const [editingUnit, setEditingUnit] = useState<string | null>(null);
     const [unitDetailName, setUnitDetailName] = useState('');
     const [unitDetailDescription, setUnitDetailDescription] = useState('');
@@ -327,11 +374,91 @@ export default function DepartmentsManagement() {
 
     const filteredUnits = useMemo(() => {
         const q = unitsSearch.toLowerCase().trim();
-        if (!q) return units;
-        return units.filter(u =>
-            u.name.toLowerCase().includes(q),
-        );
-    }, [units, unitsSearch]);
+        return units.filter(u => {
+            if (q && !u.name.toLowerCase().includes(q) && !optionalFromApi(u.code).toLowerCase().includes(q)) return false;
+            if (unitTypeFilter === 'beds' && u.has_inpatient_beds === false) return false;
+            if (unitTypeFilter === 'workstation' && u.has_inpatient_beds !== false) return false;
+            if (unitBuildingFilter !== 'all' && unitBuildingName(u, layoutBlocks) !== unitBuildingFilter) return false;
+            return true;
+        });
+    }, [units, unitsSearch, unitTypeFilter, unitBuildingFilter, layoutBlocks]);
+    const bedUnitCount = useMemo(() => units.filter(u => u.has_inpatient_beds !== false).length, [units]);
+    const unitBuildingOptions = useMemo(() => {
+        const names = new Set<string>();
+        for (const u of units) {
+            const name = unitBuildingName(u, layoutBlocks);
+            if (name) names.add(name);
+        }
+        if (unitBuildingFilter !== 'all') names.add(unitBuildingFilter);
+        return [
+            { label: 'All buildings', value: 'all' },
+            ...[...names].sort((a, b) => a.localeCompare(b)).map(name => ({ label: name, value: name })),
+        ];
+    }, [units, layoutBlocks, unitBuildingFilter]);
+    const unitFiltersActive = Boolean(unitsSearch.trim()) || unitTypeFilter !== 'all' || unitBuildingFilter !== 'all';
+    const clearUnitFilters = () => {
+        setUnitsSearch('');
+        setUnitTypeFilter('all');
+        setUnitBuildingFilter('all');
+    };
+    const toggleUnitExpanded = (unitId: string) => {
+        setExpandedUnits(prev => {
+            const next = new Set(prev);
+            if (next.has(unitId)) next.delete(unitId);
+            else next.add(unitId);
+            return next;
+        });
+    };
+    const openUnit = (unitId: string) => {
+        setRowMenu(null);
+        setShowAddUnit(false);
+        setEditingUnit(unitId);
+    };
+
+    // Row menu is position: fixed, so close it whenever its anchor could move.
+    useEffect(() => {
+        if (!rowMenu) return;
+        const close = () => setRowMenu(null);
+        const onDown = (e: MouseEvent) => {
+            const target = e.target as Element | null;
+            if (target?.closest?.('.du-menu, .du-more')) return;
+            close();
+        };
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+        document.addEventListener('mousedown', onDown);
+        document.addEventListener('keydown', onKey);
+        window.addEventListener('scroll', close, true);
+        window.addEventListener('resize', close);
+        return () => {
+            document.removeEventListener('mousedown', onDown);
+            document.removeEventListener('keydown', onKey);
+            window.removeEventListener('scroll', close, true);
+            window.removeEventListener('resize', close);
+        };
+    }, [rowMenu]);
+
+    // Staff column: the units API has no headcount, so count workstations across the staff list.
+    useEffect(() => {
+        let cancelled = false;
+        const apply = (payload: unknown) => {
+            const items = payload && typeof payload === 'object' ? (payload as { items?: unknown }).items : null;
+            if (!Array.isArray(items)) return;
+            const counts = new Map<string, number>();
+            for (const row of items) {
+                const ids = new Set(parseStaffWorkstations(row).map(w => w.id).filter(Boolean));
+                for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1);
+            }
+            setStaffCounts(counts);
+        };
+        apply(readCachedJson(STAFF_CACHE_LIST_KEY, DEPTS_PAGE_CACHE_TTL_MS));
+        (async () => {
+            try {
+                const { ok, data } = await fetchAllStaffPayload({ credentials: 'include' });
+                if (!cancelled && ok) apply(data);
+            } catch { /* column stays "—" */ }
+        })();
+        return () => { cancelled = true; };
+    }, []);
     const selectedDepartmentUnits = useMemo(() => {
         if (!editingDept) return [];
         return units.filter(u => String(u.department_id || '') === editingDept);
@@ -364,6 +491,7 @@ export default function DepartmentsManagement() {
             }
         } catch { /* ignore */ }
         setUnitsLoading(false);
+        setUnitsLoaded(true);
     }, []);
 
     const fetchData = useCallback(async () => {
@@ -421,21 +549,6 @@ export default function DepartmentsManagement() {
             setEditingDept(filteredDepartments[0].id);
         }
     }, [loading, departments.length, filteredDepartments, editingDept]);
-
-    useEffect(() => {
-        if (loading || activeTab !== 'units') return;
-        if (units.length === 0) {
-            setEditingUnit(null);
-            return;
-        }
-        if (filteredUnits.length === 0) {
-            setEditingUnit(null);
-            return;
-        }
-        if (!editingUnit || !filteredUnits.some(u => u.id === editingUnit)) {
-            setEditingUnit(filteredUnits[0].id);
-        }
-    }, [loading, activeTab, units.length, filteredUnits, editingUnit]);
 
     // Show list row immediately, then load full details from GET /departments/{id} (authoritative name/description).
     useEffect(() => {
@@ -606,6 +719,13 @@ export default function DepartmentsManagement() {
         setNewUnitHasInpatientBeds(null);
         setNewUnitDepartmentId('');
         setNewUnitRosterRooms(['']);
+    };
+
+    /** Back from the add form or a unit's details to the units table. */
+    const closeUnitDetail = () => {
+        if (showAddUnit) resetNewUnitForm();
+        setShowAddUnit(false);
+        setEditingUnit(null);
     };
 
     const savedBuildings = useMemo(
@@ -1208,7 +1328,7 @@ export default function DepartmentsManagement() {
         const line = (w: string, h = 12) => <div style={{ ...shimmer, width: w, height: h, marginBottom: 8 }} />;
         return (
                 <div className="app-main" style={departmentsAppMainStyle}>
-                    <TopBar title="Departments" subtitle="Floors and wards by department" />
+                    <TopBar title="Department & Units" subtitle="Work stations and departments for this facility" />
                     <main style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', padding: '20px 24px 24px', background: 'var(--bg-900)' }}>
                         <div className="fade-in card" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', padding: 0 }}>
                             <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)', flexShrink: 0 }}>
@@ -1241,465 +1361,46 @@ export default function DepartmentsManagement() {
             )}
 
             <div className="app-main" style={departmentsAppMainStyle}>
-                <TopBar title="Departments" subtitle="Manage departments for this facility" />
+                <TopBar title="Department & Units" subtitle="Work stations and departments for this facility" />
 
-                <main className="dept-main" style={{
-                    flex: 1,
-                    minHeight: 0,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    overflow: 'hidden',
-                    padding: '20px 24px 24px',
-                    background: 'var(--bg-900)',
-                }}
-                >
-                    <div
-                        className="fade-in card dept-card"
-                        style={{
-                            flex: 1,
-                            minHeight: 0,
-                            width: '100%',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            overflow: 'hidden',
-                            padding: 0,
-                        }}
-                    >
-                        {/* Toolbar — column + gap avoids wrapped controls overlapping the search row */}
-                        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)', flexShrink: 0 }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                                    {activeTab === 'departments' ? (
-                                        <>
-                                            <div style={{ fontSize: 13, color: 'var(--text-muted)', minWidth: 0 }}>
-                                                <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{departments.length}</span>
-                                                {' '}department{departments.length !== 1 ? 's' : ''}
-                                                {deptSearch.trim() ? (
-                                                    <span style={{ marginLeft: 8 }}>
-                                                        · <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>{filteredDepartments.length}</span> shown
-                                                    </span>
-                                                ) : null}
-                                            </div>
-                                            <button
-                                                type="button"
-                                                className="btn btn-primary btn-sm"
-                                                onClick={() => {
-                                                    if (showAddDept) resetNewDepartmentForm();
-                                                    setShowAddDept(!showAddDept);
-                                                }}
-                                                style={{ flexShrink: 0 }}
-                                            >
-                                                <span className="material-icons-round" style={{ fontSize: 14 }}>{showAddDept ? 'close' : 'add'}</span>
-                                                {showAddDept ? 'Cancel' : 'Add Department'}
-                                            </button>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <div style={{ fontSize: 13, color: 'var(--text-muted)', minWidth: 0 }}>
-                                                <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{units.length}</span>
-                                                {' '}unit/workstation{units.length !== 1 ? 's' : ''}
-                                                {unitsSearch.trim() ? (
-                                                    <span style={{ marginLeft: 8 }}>
-                                                        · <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>{filteredUnits.length}</span> shown
-                                                    </span>
-                                                ) : null}
-                                            </div>
-                                            <button
-                                                type="button"
-                                                className="btn btn-primary btn-sm"
-                                                onClick={() => {
-                                                    if (showAddUnit) resetNewUnitForm();
-                                                    setShowAddUnit(!showAddUnit);
-                                                }}
-                                                style={{ flexShrink: 0 }}
-                                            >
-                                                <span className="material-icons-round" style={{ fontSize: 14 }}>{showAddUnit ? 'close' : 'add'}</span>
-                                                {showAddUnit ? 'Cancel' : 'Add Unit/workstation'}
-                                            </button>
-                                        </>
-                                    )}
-                                </div>
+                <main className="dept-main du-shell">
+                    <nav className="du-rail" aria-label="Work stations and departments">
+                        <button
+                            type="button"
+                            className="du-rail__item"
+                            aria-current={activeTab === 'units' ? 'page' : undefined}
+                            onClick={() => { setActiveTab('units'); closeUnitDetail(); }}
+                        >
+                            <span className="du-rail__text">
+                                <span className="du-rail__label">Primary Work Stations</span>
+                                <span className="du-rail__hint">Units, wards, departments</span>
+                            </span>
+                            <span className="du-rail__count">{unitsLoaded || units.length > 0 ? units.length : ''}</span>
+                        </button>
+                        <button
+                            type="button"
+                            className="du-rail__item"
+                            aria-current={activeTab === 'departments' ? 'page' : undefined}
+                            onClick={() => setActiveTab('departments')}
+                        >
+                            <span className="du-rail__text">
+                                <span className="du-rail__label">Other Departments</span>
+                                <span className="du-rail__hint">Department list and details</span>
+                            </span>
+                            <span className="du-rail__count">{departments.length}</span>
+                        </button>
+                    </nav>
 
-                                {activeTab === 'departments' && showAddDept && (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignSelf: 'stretch', maxWidth: 640 }}>
-                                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                            <input
-                                                className="input"
-                                                placeholder="Department name"
-                                                value={newDeptName}
-                                                maxLength={DEPARTMENT_NAME_MAX_LENGTH}
-                                                onChange={e => setNewDeptName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
-                                                onKeyDown={e => e.key === 'Enter' && !e.shiftKey && addDepartment()}
-                                                style={{ fontSize: 13, flex: '1 1 220px', minWidth: 160, maxWidth: '100%', boxSizing: 'border-box' }}
-                                                aria-describedby="dept-name-limit-hint"
-                                            />
-                                            <span style={{ fontSize: 11, color: 'var(--text-muted)', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }} id="dept-name-limit-hint">
-                                                {newDeptName.length}/{DEPARTMENT_NAME_MAX_LENGTH}
-                                            </span>
-                                            <button type="button" className="btn btn-primary btn-sm" onClick={addDepartment} disabled={!newDeptName.trim()} style={{ flexShrink: 0 }}>Add</button>
-                                        </div>
-                                        <div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
-                                                <span className="label" style={{ marginBottom: 0 }}>Description</span>
-                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                                                    {newDeptDescription.length}/{DEPARTMENT_DESCRIPTION_MAX_LENGTH}
-                                                </span>
-                                            </div>
-                                            <textarea
-                                                className="input"
-                                                value={newDeptDescription}
-                                                maxLength={DEPARTMENT_DESCRIPTION_MAX_LENGTH}
-                                                onChange={e => setNewDeptDescription(e.target.value.slice(0, DEPARTMENT_DESCRIPTION_MAX_LENGTH))}
-                                                rows={2}
-                                                style={{
-                                                    fontSize: 13,
-                                                    minHeight: 52,
-                                                    resize: 'vertical',
-                                                    boxSizing: 'border-box',
-                                                    width: '100%',
-                                                    maxWidth: '100%',
-                                                    minWidth: 0,
-                                                    overflowWrap: 'anywhere',
-                                                    wordBreak: 'break-word',
-                                                }}
-                                            />
-                                        </div>
-                                    </div>
-                                )}
-
-                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                    <button type="button" className={`btn btn-sm ${activeTab === 'departments' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setActiveTab('departments')}>
-                                        Departments
-                                    </button>
-                                    <button type="button" className={`btn btn-sm ${activeTab === 'units' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setActiveTab('units')}>
-                                        Unit/workstation
-                                    </button>
-                                </div>
-                                <div style={{ position: 'relative', width: '100%' }}>
-                                    <span className="material-icons-round" style={{
-                                        position: 'absolute',
-                                        left: 10,
-                                        top: '50%',
-                                        transform: 'translateY(-50%)',
-                                        fontSize: 18,
-                                        color: 'var(--text-muted)',
-                                        pointerEvents: 'none',
-                                        zIndex: 1,
-                                    }}>search</span>
-                                    <input
-                                        className="input"
-                                        type="text"
-                                        placeholder={activeTab === 'departments' ? 'Search by department…' : 'Search by unit/workstation…'}
-                                        value={activeTab === 'departments' ? deptSearch : unitsSearch}
-                                        onChange={e => (activeTab === 'departments' ? setDeptSearch : setUnitsSearch)(e.target.value)}
-                                        style={{ fontSize: 13, paddingLeft: 38, height: 40, width: '100%', boxSizing: 'border-box' }}
-                                    />
-                                    {(activeTab === 'departments' ? deptSearch : unitsSearch) ? (
-                                        <button
-                                            type="button"
-                                            onClick={() => (activeTab === 'departments' ? setDeptSearch : setUnitsSearch)('')}
-                                            style={{
-                                                position: 'absolute',
-                                                right: 8,
-                                                top: '50%',
-                                                transform: 'translateY(-50%)',
-                                                background: 'none',
-                                                border: 'none',
-                                                cursor: 'pointer',
-                                                padding: 4,
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                color: 'var(--text-muted)',
-                                                zIndex: 1,
-                                            }}
-                                        >
-                                            <span className="material-icons-round" style={{ fontSize: 18 }}>close</span>
-                                        </button>
-                                    ) : null}
-                                </div>
+                    <div className="du-content">
+                    {activeTab === 'units' ? (
+                        showAddUnit || editUnit ? (
+                        <div className="card dept-card du-detail">
+                            <div className="du-detail__bar">
+                                <button type="button" className="du-back" onClick={closeUnitDetail}>
+                                    <span className="material-icons-round" aria-hidden>arrow_back</span>
+                                    Units and workstations
+                                </button>
                             </div>
-                        </div>
-
-                        {/* Master–detail: fills remaining viewport */}
-                        <div
-                            style={{
-                                flex: 1,
-                                minHeight: 0,
-                                display: activeTab === 'departments' ? 'grid' : 'none',
-                                gridTemplateColumns: 'minmax(280px, min(32vw, 380px)) 1fr',
-                                overflow: 'hidden',
-                            }}
-                        >
-                            <aside
-                                style={{
-                                    borderRight: '1px solid var(--border-subtle)',
-                                    background: 'var(--surface-2)',
-                                    minHeight: 0,
-                                    overflowY: 'auto',
-                                    padding: '10px 12px',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: 4,
-                                }}
-                            >
-                                {filteredDepartments.map(d => (
-                                        <button
-                                        key={d.id}
-                                        type="button"
-                                            onClick={() => { setEditingDept(d.id); }}
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 10,
-                                            padding: '10px 12px',
-                                            borderRadius: 'var(--radius-md)',
-                                            cursor: 'pointer',
-                                            textAlign: 'left',
-                                            width: '100%',
-                                            border: `1px solid ${editingDept === d.id ? 'var(--helix-primary)' : 'transparent'}`,
-                                            background: editingDept === d.id ? 'var(--surface-card)' : 'transparent',
-                                            boxShadow: editingDept === d.id ? '0 1px 3px rgba(30,58,95,0.08)' : 'none',
-                                            transition: 'all 0.15s',
-                                        }}
-                                    >
-                                        <span className="material-icons-round" style={{ fontSize: 18, color: editingDept === d.id ? 'var(--helix-primary)' : 'var(--text-muted)', flexShrink: 0 }}>domain</span>
-                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.name}</div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                {d.description || 'Department'}
-                                            </div>
-                                        </div>
-                                    </button>
-                                ))}
-                                {departments.length === 0 && (
-                                    <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>No departments yet. Use Add Department above.</div>
-                                )}
-                                {departments.length > 0 && filteredDepartments.length === 0 && (
-                                    <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>
-                                        <span className="material-icons-round" style={{ fontSize: 28, display: 'block', marginBottom: 8, color: 'var(--text-disabled)' }}>search_off</span>
-                                        No matches — try another search
-                                    </div>
-                                )}
-                            </aside>
-
-                            <section style={{ minHeight: 0, overflowY: 'auto', padding: '20px 24px 28px', minWidth: 0, background: 'var(--surface-card)' }}>
-                                {editDept ? (
-                                    <div className="fade-in" key={editDept.id} style={{ minWidth: 0, maxWidth: '100%' }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
-                                            <div style={{ flex: 1, minWidth: 0 }}>
-                                                <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>{editDept.name}</h2>
-                                                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '6px 0 0' }}>Edit department details</p>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                className="btn btn-danger btn-sm"
-                                                onClick={() => setPendingDelete({ kind: 'department', id: editDept.id, label: editDept.name })}
-                                            >
-                                                <span className="material-icons-round" style={{ fontSize: 14 }}>delete</span>
-                                                Remove department
-                                            </button>
-                                        </div>
-
-                                        <div className="card" style={{ padding: '16px 18px', margin: '0 0 24px', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', opacity: detailLoading ? 0.88 : 1, transition: 'opacity 0.15s', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                                                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Department details</div>
-                                                {detailLoading ? (
-                                                    <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                        <span className="material-icons-round" style={{ fontSize: 14 }}>hourglass_empty</span>
-                                                        Loading…
-                                                    </span>
-                                                ) : null}
-                                            </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
-                                                <label className="label" htmlFor="dept-detail-name" style={{ marginBottom: 0 }}>Name</label>
-                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
-                                                    {detailName.length}/{DEPARTMENT_NAME_MAX_LENGTH}
-                                                </span>
-                                            </div>
-                                            <input
-                                                id="dept-detail-name"
-                                                className="input"
-                                                value={detailName}
-                                                maxLength={DEPARTMENT_NAME_MAX_LENGTH}
-                                                disabled={detailLoading || savingDeptDetails}
-                                                onChange={e => setDetailName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
-                                                style={{ fontSize: 13, marginBottom: 12, boxSizing: 'border-box' }}
-                                            />
-                                            <label className="label" htmlFor="dept-detail-desc" style={{ marginBottom: 6 }}>Description</label>
-                                            <textarea
-                                                id="dept-detail-desc"
-                                                className="input"
-                                                value={detailDescription}
-                                                maxLength={DEPARTMENT_DESCRIPTION_MAX_LENGTH}
-                                                disabled={detailLoading || savingDeptDetails}
-                                                onChange={e => setDetailDescription(e.target.value.slice(0, DEPARTMENT_DESCRIPTION_MAX_LENGTH))}
-                                                rows={3}
-                                                style={{
-                                                    fontSize: 13,
-                                                    marginBottom: 8,
-                                                    minHeight: 72,
-                                                    resize: 'vertical',
-                                                    boxSizing: 'border-box',
-                                                    width: '100%',
-                                                    maxWidth: '100%',
-                                                    minWidth: 0,
-                                                    overflowWrap: 'anywhere',
-                                                    wordBreak: 'break-word',
-                                                }}
-                                            />
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                                                    {detailDescription.length}/{DEPARTMENT_DESCRIPTION_MAX_LENGTH}
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-primary btn-sm"
-                                                    onClick={updateDepartmentDetails}
-                                                    disabled={!deptDetailsDirty || savingDeptDetails || detailLoading}
-                                                >
-                                                    {savingDeptDetails ? 'Saving…' : 'Save details'}
-                                                </button>
-                                            </div>
-                                        </div>
-
-                                        <div className="card" style={{ padding: '16px 18px', margin: 0, background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-                                                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Department units/workstations</div>
-                                                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{selectedDepartmentUnits.length}</span>
-                                            </div>
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                                {selectedDepartmentUnits.map(u => (
-                                                    <div key={u.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'var(--surface-card)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
-                                                        <span className="material-icons-round" style={{ fontSize: 16, color: 'var(--helix-primary)', flexShrink: 0 }}>medical_services</span>
-                                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.name}</div>
-                                                            {u.description ? (
-                                                                <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.description}</div>
-                                                            ) : null}
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            className="btn btn-ghost btn-sm"
-                                                            onClick={() => setPendingDelete({ kind: 'unit', id: u.id, label: u.name })}
-                                                            title="Delete unit"
-                                                            aria-label={`Delete ${u.name}`}
-                                                            style={{ color: 'var(--danger, #dc2626)' }}
-                                                        >
-                                                            <span className="material-icons-round" style={{ fontSize: 14 }}>delete</span>
-                                                        </button>
-                                                    </div>
-                                                ))}
-                                                {selectedDepartmentUnits.length === 0 ? (
-                                                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No units linked to this department.</div>
-                                                ) : null}
-                                            </div>
-                                        </div>
-
-                                    </div>
-                                ) : (
-                                    <div
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            minHeight: 280,
-                                            padding: 32,
-                                            borderRadius: 'var(--radius-md)',
-                                            border: '1px dashed var(--border-default)',
-                                            background: 'var(--surface-2)',
-                                        }}
-                                    >
-                                        <div style={{ textAlign: 'center', maxWidth: 360, color: 'var(--text-muted)' }}>
-                                            <span className="material-icons-round" style={{ fontSize: 40, color: 'var(--text-disabled)', marginBottom: 12, display: 'block' }}>touch_app</span>
-                                            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>Choose a department</div>
-                                            <div style={{ fontSize: 13, lineHeight: 1.5 }}>Select a department on the left to edit details.</div>
-                                        </div>
-                                    </div>
-                                )}
-                            </section>
-                        </div>
-                        <div
-                            className="dept-units-grid"
-                            style={{
-                                flex: 1,
-                                minHeight: 0,
-                                display: activeTab === 'units' ? 'grid' : 'none',
-                                gridTemplateColumns: 'minmax(280px, min(32vw, 380px)) 1fr',
-                                overflow: 'hidden',
-                            }}
-                        >
-                            <aside
-                                style={{
-                                    borderRight: '1px solid var(--border-subtle)',
-                                    background: 'var(--surface-2)',
-                                    minHeight: 0,
-                                    overflowY: 'auto',
-                                    padding: '10px 12px',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: 4,
-                                }}
-                            >
-                                {unitsLoading ? (
-                                    <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>Loading units…</div>
-                                ) : (
-                                    <>
-                                        {filteredUnits.map(u => (
-                                            <button
-                                                key={u.id}
-                                                type="button"
-                                                onClick={() => { setShowAddUnit(false); setEditingUnit(u.id); }}
-                                                style={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: 10,
-                                                    padding: '10px 12px',
-                                                    borderRadius: 'var(--radius-md)',
-                                                    cursor: 'pointer',
-                                                    textAlign: 'left',
-                                                    width: '100%',
-                                                    border: `1px solid ${editingUnit === u.id ? 'var(--helix-primary)' : 'transparent'}`,
-                                                    background: editingUnit === u.id ? 'var(--surface-card)' : 'transparent',
-                                                    boxShadow: editingUnit === u.id ? '0 1px 3px rgba(30,58,95,0.08)' : 'none',
-                                                    transition: 'all 0.15s',
-                                                }}
-                                            >
-                                                <span className="material-icons-round" style={{ fontSize: 18, color: editingUnit === u.id ? 'var(--helix-primary)' : 'var(--text-muted)', flexShrink: 0 }}>medical_services</span>
-                                                <div style={{ flex: 1, minWidth: 0 }}>
-                                                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.name}</div>
-                                                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                        {unitBedLocationLabel(u, layoutBlocks)}
-                                                        {u.type ? ` · ${wardTypeLabel(u.type)}` : ''}
-                                                        {u.has_inpatient_beds === false ? ' · Workstation only' : ''}
-                                                    </div>
-                                                    <div style={{
-                                                        fontSize: 11,
-                                                        marginTop: 3,
-                                                        fontWeight: 600,
-                                                        color: unitIsUnmapped(u) ? 'var(--text-muted)' : (u.capacity_color || 'var(--text-secondary)'),
-                                                        whiteSpace: 'nowrap',
-                                                        overflow: 'hidden',
-                                                        textOverflow: 'ellipsis',
-                                                    }}>
-                                                        {unitBedsSummary(u)}
-                                                        {!unitIsUnmapped(u) && unitCapacityLabel(u) ? ` · ${unitCapacityLabel(u)}` : ''}
-                                                    </div>
-                                                </div>
-                                            </button>
-                                        ))}
-                                        {units.length === 0 && !unitsLoading && (
-                                            <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>No units/workstations yet. Use Add Unit/workstation above.</div>
-                                        )}
-                                        {units.length > 0 && filteredUnits.length === 0 && (
-                                            <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>
-                                                <span className="material-icons-round" style={{ fontSize: 28, display: 'block', marginBottom: 8, color: 'var(--text-disabled)' }}>search_off</span>
-                                                No matches — try another search
-                                            </div>
-                                        )}
-                                    </>
-                                )}
-                            </aside>
-
                             <section className="dept-units-pane" style={{ minHeight: 0, overflow: 'auto', padding: '20px 24px 24px', minWidth: 0, background: showAddUnit ? '#f6f8fb' : 'var(--surface-card)', display: 'flex', flexDirection: 'column' }}>
                                 {showAddUnit ? (
                                     <div className="au fade-in">
@@ -2363,6 +2064,517 @@ export default function DepartmentsManagement() {
                                             )}
                                         </div>
                                     </div>
+                                ) : null}
+                            </section>
+                        </div>
+                        ) : (
+                        <section className="settings-section du-card" aria-labelledby="du-units-title">
+                            <header className="du-card__head">
+                                <div style={{ minWidth: 0 }}>
+                                    <h2 className="du-card__title" id="du-units-title">Units and workstations</h2>
+                                    <p className="du-card__count">
+                                        {unitsLoaded || units.length > 0 ? (
+                                            <><strong>{units.length} total</strong>: {bedUnitCount} with beds, {units.length - bedUnitCount} workstation only</>
+                                        ) : 'Loading…'}
+                                    </p>
+                                </div>
+                                <div className="du-card__actions">
+                                    <span className="du-tip" data-tip="Coming soon">
+                                        <button type="button" className="btn btn-secondary" disabled aria-label="Import (coming soon)">
+                                            <span className="material-icons-round" aria-hidden>upload</span>
+                                            Import
+                                        </button>
+                                    </span>
+                                    <button type="button" className="btn btn-primary" onClick={() => { setEditingUnit(null); setShowAddUnit(true); }}>
+                                        <span className="material-icons-round" aria-hidden>add</span>
+                                        Add unit or workstation
+                                    </button>
+                                </div>
+                            </header>
+
+                            {units.length > 0 ? (
+                                <div className="du-filters">
+                                    <div className="du-search">
+                                        <span className="material-icons-round" aria-hidden>search</span>
+                                        <input
+                                            className="input"
+                                            type="text"
+                                            placeholder="Search by name or code"
+                                            aria-label="Search by name or code"
+                                            value={unitsSearch}
+                                            onChange={e => setUnitsSearch(e.target.value)}
+                                        />
+                                        {unitsSearch ? (
+                                            <button type="button" className="du-search__clear" aria-label="Clear search" onClick={() => setUnitsSearch('')}>
+                                                <span className="material-icons-round" style={{ fontSize: 17 }}>close</span>
+                                            </button>
+                                        ) : null}
+                                    </div>
+                                    <CustomSelect
+                                        value={unitTypeFilter}
+                                        onChange={setUnitTypeFilter}
+                                        options={UNIT_TYPE_FILTER_OPTIONS}
+                                        searchable={false}
+                                        style={UNIT_FILTER_SELECT_STYLE}
+                                    />
+                                    <CustomSelect
+                                        value={unitBuildingFilter}
+                                        onChange={setUnitBuildingFilter}
+                                        options={unitBuildingOptions}
+                                        searchable={false}
+                                        style={UNIT_FILTER_SELECT_STYLE}
+                                    />
+                                    {unitFiltersActive ? (
+                                        <span className="du-filters__result">
+                                            {filteredUnits.length} of {units.length} shown
+                                            <button type="button" className="du-link" onClick={clearUnitFilters}>Clear</button>
+                                        </span>
+                                    ) : null}
+                                </div>
+                            ) : null}
+
+                            {(unitsLoading || !unitsLoaded) && units.length === 0 ? (
+                                <div className="du-empty">
+                                    <p className="du-empty__text" style={{ margin: '0 auto' }}>Loading units and workstations…</p>
+                                </div>
+                            ) : units.length === 0 ? (
+                                <div className="du-empty">
+                                    <p className="du-empty__title">No units or workstations yet</p>
+                                    <p className="du-empty__text">Add the wards, units and workstations where staff work. Each one gets its own roster.</p>
+                                    <button type="button" className="btn btn-primary" onClick={() => setShowAddUnit(true)}>
+                                        <span className="material-icons-round" style={{ fontSize: 17 }} aria-hidden>add</span>
+                                        Add unit or workstation
+                                    </button>
+                                </div>
+                            ) : filteredUnits.length === 0 ? (
+                                <div className="du-empty">
+                                    <p className="du-empty__title">Nothing matches</p>
+                                    <p className="du-empty__text">No unit or workstation fits this search and these filters.</p>
+                                    <button type="button" className="btn btn-secondary" onClick={clearUnitFilters}>Clear search and filters</button>
+                                </div>
+                            ) : (
+                                <div className="du-table-wrap">
+                                    <table className="du-table">
+                                        <colgroup>
+                                            <col />
+                                            <col className="du-w-type" />
+                                            <col className="du-w-location" />
+                                            <col className="du-w-rosters" />
+                                            <col className="du-w-staff" />
+                                            <col className="du-w-menu" />
+                                        </colgroup>
+                                        <thead>
+                                            <tr>
+                                                <th scope="col" className="du-th-name">Name</th>
+                                                <th scope="col">Type</th>
+                                                <th scope="col">Location</th>
+                                                <th scope="col">Rosters</th>
+                                                <th scope="col" className="du-col-num">Staff</th>
+                                                <th scope="col"><span className="sr-only">Actions</span></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {filteredUnits.map(u => {
+                                                const roomCount = u.rooms?.length || u.room_count || 0;
+                                                const canExpand = (u.rooms?.length || 0) > 0;
+                                                const open = canExpand && expandedUnits.has(u.id);
+                                                const code = optionalFromApi(u.code);
+                                                const location = unitLocationText(u, layoutBlocks);
+                                                const staffCount = staffCounts ? (staffCounts.get(u.id) || 0) : null;
+                                                return (
+                                                    <Fragment key={u.id}>
+                                                        <tr
+                                                            className="du-row"
+                                                            data-open={open || undefined}
+                                                            data-menu-open={rowMenu?.id === u.id || undefined}
+                                                            onClick={() => openUnit(u.id)}
+                                                        >
+                                                            <td>
+                                                                <div className="du-name">
+                                                                    {canExpand ? (
+                                                                        <button
+                                                                            type="button"
+                                                                            className="du-chev"
+                                                                            aria-expanded={open}
+                                                                            aria-label={`${open ? 'Hide' : 'Show'} rooms in ${u.name}`}
+                                                                            onClick={e => { e.stopPropagation(); toggleUnitExpanded(u.id); }}
+                                                                        >
+                                                                            <span className="material-icons-round" aria-hidden>chevron_right</span>
+                                                                        </button>
+                                                                    ) : <span className="du-chev" aria-hidden />}
+                                                                    <span className="du-name__main">
+                                                                        <button type="button" className="du-name__btn" onClick={e => { e.stopPropagation(); openUnit(u.id); }}>
+                                                                            {u.name}
+                                                                        </button>
+                                                                        {code ? <span className="du-code">{code}</span> : null}
+                                                                    </span>
+                                                                </div>
+                                                            </td>
+                                                            <td>
+                                                                <span className={`du-type${u.has_inpatient_beds !== false ? ' du-type--beds' : ''}`}>
+                                                                    {u.has_inpatient_beds !== false ? 'With beds' : 'Workstation'}
+                                                                </span>
+                                                            </td>
+                                                            <td>
+                                                                {location || (
+                                                                    <span className="du-muted">{u.has_inpatient_beds === false ? 'No beds' : 'No location'}</span>
+                                                                )}
+                                                            </td>
+                                                            <td>{roomCount > 0 ? `${roomCount} room${roomCount === 1 ? '' : 's'}` : 'Single roster'}</td>
+                                                            <td className="du-col-num">
+                                                                {staffCount === null
+                                                                    ? <span className="du-muted">—</span>
+                                                                    : staffCount === 0 ? <span className="du-muted">0</span> : staffCount}
+                                                            </td>
+                                                            <td>
+                                                                <button
+                                                                    type="button"
+                                                                    className="du-more"
+                                                                    aria-haspopup="menu"
+                                                                    aria-expanded={rowMenu?.id === u.id}
+                                                                    aria-label={`Actions for ${u.name}`}
+                                                                    onClick={e => {
+                                                                        e.stopPropagation();
+                                                                        if (rowMenu?.id === u.id) { setRowMenu(null); return; }
+                                                                        const r = e.currentTarget.getBoundingClientRect();
+                                                                        const below = r.bottom + 4;
+                                                                        setRowMenu({
+                                                                            id: u.id,
+                                                                            left: Math.max(8, r.right - 168),
+                                                                            top: below + 90 > window.innerHeight ? Math.max(8, r.top - 84) : below,
+                                                                        });
+                                                                    }}
+                                                                >
+                                                                    <span className="material-icons-round" aria-hidden>more_horiz</span>
+                                                                </button>
+                                                            </td>
+                                                        </tr>
+                                                        {open ? (
+                                                            <tr className="du-subrow">
+                                                                <td colSpan={6}>
+                                                                    <div className="du-rooms">
+                                                                        <span className="material-icons-round du-rooms__arrow" aria-hidden>subdirectory_arrow_right</span>
+                                                                        {u.rooms.map(room => (
+                                                                            <span className="du-room" key={room.id}>{roomRosterLabel(room)}</span>
+                                                                        ))}
+                                                                    </div>
+                                                                </td>
+                                                            </tr>
+                                                        ) : null}
+                                                    </Fragment>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                        </section>
+                        )
+                    ) : (
+                    <div
+                        className="fade-in card dept-card"
+                        style={{
+                            flex: 1,
+                            minHeight: 0,
+                            width: '100%',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            overflow: 'hidden',
+                            padding: 0,
+                        }}
+                    >
+                        {/* Toolbar — column + gap avoids wrapped controls overlapping the search row */}
+                        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)', flexShrink: 0 }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                                    <div style={{ minWidth: 0 }}>
+                                        <h2 className="du-card__title">Other Departments</h2>
+                                        <p className="du-card__count">
+                                            <strong>{departments.length} department{departments.length !== 1 ? 's' : ''}</strong>
+                                            {deptSearch.trim() ? `, ${filteredDepartments.length} shown` : ''}
+                                        </p>
+                                    </div>
+                                            <button
+                                                type="button"
+                                                className="btn btn-primary btn-sm"
+                                                onClick={() => {
+                                                    if (showAddDept) resetNewDepartmentForm();
+                                                    setShowAddDept(!showAddDept);
+                                                }}
+                                                style={{ flexShrink: 0 }}
+                                            >
+                                                <span className="material-icons-round" style={{ fontSize: 14 }}>{showAddDept ? 'close' : 'add'}</span>
+                                                {showAddDept ? 'Cancel' : 'Add Department'}
+                                            </button>
+                                </div>
+
+                                {showAddDept && (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignSelf: 'stretch', maxWidth: 640 }}>
+                                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                            <input
+                                                className="input"
+                                                placeholder="Department name"
+                                                value={newDeptName}
+                                                maxLength={DEPARTMENT_NAME_MAX_LENGTH}
+                                                onChange={e => setNewDeptName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
+                                                onKeyDown={e => e.key === 'Enter' && !e.shiftKey && addDepartment()}
+                                                style={{ fontSize: 13, flex: '1 1 220px', minWidth: 160, maxWidth: '100%', boxSizing: 'border-box' }}
+                                                aria-describedby="dept-name-limit-hint"
+                                            />
+                                            <span style={{ fontSize: 11, color: 'var(--text-muted)', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }} id="dept-name-limit-hint">
+                                                {newDeptName.length}/{DEPARTMENT_NAME_MAX_LENGTH}
+                                            </span>
+                                            <button type="button" className="btn btn-primary btn-sm" onClick={addDepartment} disabled={!newDeptName.trim()} style={{ flexShrink: 0 }}>Add</button>
+                                        </div>
+                                        <div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
+                                                <span className="label" style={{ marginBottom: 0 }}>Description</span>
+                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                                                    {newDeptDescription.length}/{DEPARTMENT_DESCRIPTION_MAX_LENGTH}
+                                                </span>
+                                            </div>
+                                            <textarea
+                                                className="input"
+                                                value={newDeptDescription}
+                                                maxLength={DEPARTMENT_DESCRIPTION_MAX_LENGTH}
+                                                onChange={e => setNewDeptDescription(e.target.value.slice(0, DEPARTMENT_DESCRIPTION_MAX_LENGTH))}
+                                                rows={2}
+                                                style={{
+                                                    fontSize: 13,
+                                                    minHeight: 52,
+                                                    resize: 'vertical',
+                                                    boxSizing: 'border-box',
+                                                    width: '100%',
+                                                    maxWidth: '100%',
+                                                    minWidth: 0,
+                                                    overflowWrap: 'anywhere',
+                                                    wordBreak: 'break-word',
+                                                }}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                                <div style={{ position: 'relative', width: '100%' }}>
+                                    <span className="material-icons-round" style={{
+                                        position: 'absolute',
+                                        left: 10,
+                                        top: '50%',
+                                        transform: 'translateY(-50%)',
+                                        fontSize: 18,
+                                        color: 'var(--text-muted)',
+                                        pointerEvents: 'none',
+                                        zIndex: 1,
+                                    }}>search</span>
+                                    <input
+                                        className="input"
+                                        type="text"
+                                        placeholder="Search by department…"
+                                        value={deptSearch}
+                                        onChange={e => setDeptSearch(e.target.value)}
+                                        style={{ fontSize: 13, paddingLeft: 38, height: 40, width: '100%', boxSizing: 'border-box' }}
+                                    />
+                                    {deptSearch ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => setDeptSearch('')}
+                                            style={{
+                                                position: 'absolute',
+                                                right: 8,
+                                                top: '50%',
+                                                transform: 'translateY(-50%)',
+                                                background: 'none',
+                                                border: 'none',
+                                                cursor: 'pointer',
+                                                padding: 4,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                color: 'var(--text-muted)',
+                                                zIndex: 1,
+                                            }}
+                                        >
+                                            <span className="material-icons-round" style={{ fontSize: 18 }}>close</span>
+                                        </button>
+                                    ) : null}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Master–detail: fills remaining viewport */}
+                        <div
+                            style={{
+                                flex: 1,
+                                minHeight: 0,
+                                display: 'grid',
+                                gridTemplateColumns: 'minmax(280px, min(32vw, 380px)) 1fr',
+                                overflow: 'hidden',
+                            }}
+                        >
+                            <aside
+                                style={{
+                                    borderRight: '1px solid var(--border-subtle)',
+                                    background: 'var(--surface-2)',
+                                    minHeight: 0,
+                                    overflowY: 'auto',
+                                    padding: '10px 12px',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 4,
+                                }}
+                            >
+                                {filteredDepartments.map(d => (
+                                        <button
+                                        key={d.id}
+                                        type="button"
+                                            onClick={() => { setEditingDept(d.id); }}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 10,
+                                            padding: '10px 12px',
+                                            borderRadius: 'var(--radius-md)',
+                                            cursor: 'pointer',
+                                            textAlign: 'left',
+                                            width: '100%',
+                                            border: `1px solid ${editingDept === d.id ? 'var(--helix-primary)' : 'transparent'}`,
+                                            background: editingDept === d.id ? 'var(--surface-card)' : 'transparent',
+                                            boxShadow: editingDept === d.id ? '0 1px 3px rgba(30,58,95,0.08)' : 'none',
+                                            transition: 'all 0.15s',
+                                        }}
+                                    >
+                                        <span className="material-icons-round" style={{ fontSize: 18, color: editingDept === d.id ? 'var(--helix-primary)' : 'var(--text-muted)', flexShrink: 0 }}>domain</span>
+                                        <div style={{ flex: 1, minWidth: 0 }}>
+                                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.name}</div>
+                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                {d.description || 'Department'}
+                                            </div>
+                                        </div>
+                                    </button>
+                                ))}
+                                {departments.length === 0 && (
+                                    <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>No departments yet. Use Add Department above.</div>
+                                )}
+                                {departments.length > 0 && filteredDepartments.length === 0 && (
+                                    <div style={{ padding: 24, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>
+                                        <span className="material-icons-round" style={{ fontSize: 28, display: 'block', marginBottom: 8, color: 'var(--text-disabled)' }}>search_off</span>
+                                        No matches — try another search
+                                    </div>
+                                )}
+                            </aside>
+
+                            <section style={{ minHeight: 0, overflowY: 'auto', padding: '20px 24px 28px', minWidth: 0, background: 'var(--surface-card)' }}>
+                                {editDept ? (
+                                    <div className="fade-in" key={editDept.id} style={{ minWidth: 0, maxWidth: '100%' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
+                                            <div style={{ flex: 1, minWidth: 0 }}>
+                                                <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>{editDept.name}</h2>
+                                                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '6px 0 0' }}>Edit department details</p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className="btn btn-danger btn-sm"
+                                                onClick={() => setPendingDelete({ kind: 'department', id: editDept.id, label: editDept.name })}
+                                            >
+                                                <span className="material-icons-round" style={{ fontSize: 14 }}>delete</span>
+                                                Remove department
+                                            </button>
+                                        </div>
+
+                                        <div className="card" style={{ padding: '16px 18px', margin: '0 0 24px', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', opacity: detailLoading ? 0.88 : 1, transition: 'opacity 0.15s', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                                                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Department details</div>
+                                                {detailLoading ? (
+                                                    <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                        <span className="material-icons-round" style={{ fontSize: 14 }}>hourglass_empty</span>
+                                                        Loading…
+                                                    </span>
+                                                ) : null}
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
+                                                <label className="label" htmlFor="dept-detail-name" style={{ marginBottom: 0 }}>Name</label>
+                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+                                                    {detailName.length}/{DEPARTMENT_NAME_MAX_LENGTH}
+                                                </span>
+                                            </div>
+                                            <input
+                                                id="dept-detail-name"
+                                                className="input"
+                                                value={detailName}
+                                                maxLength={DEPARTMENT_NAME_MAX_LENGTH}
+                                                disabled={detailLoading || savingDeptDetails}
+                                                onChange={e => setDetailName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
+                                                style={{ fontSize: 13, marginBottom: 12, boxSizing: 'border-box' }}
+                                            />
+                                            <label className="label" htmlFor="dept-detail-desc" style={{ marginBottom: 6 }}>Description</label>
+                                            <textarea
+                                                id="dept-detail-desc"
+                                                className="input"
+                                                value={detailDescription}
+                                                maxLength={DEPARTMENT_DESCRIPTION_MAX_LENGTH}
+                                                disabled={detailLoading || savingDeptDetails}
+                                                onChange={e => setDetailDescription(e.target.value.slice(0, DEPARTMENT_DESCRIPTION_MAX_LENGTH))}
+                                                rows={3}
+                                                style={{
+                                                    fontSize: 13,
+                                                    marginBottom: 8,
+                                                    minHeight: 72,
+                                                    resize: 'vertical',
+                                                    boxSizing: 'border-box',
+                                                    width: '100%',
+                                                    maxWidth: '100%',
+                                                    minWidth: 0,
+                                                    overflowWrap: 'anywhere',
+                                                    wordBreak: 'break-word',
+                                                }}
+                                            />
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                                                    {detailDescription.length}/{DEPARTMENT_DESCRIPTION_MAX_LENGTH}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    className="btn btn-primary btn-sm"
+                                                    onClick={updateDepartmentDetails}
+                                                    disabled={!deptDetailsDirty || savingDeptDetails || detailLoading}
+                                                >
+                                                    {savingDeptDetails ? 'Saving…' : 'Save details'}
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div className="card" style={{ padding: '16px 18px', margin: 0, background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                                                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Department units/workstations</div>
+                                                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{selectedDepartmentUnits.length}</span>
+                                            </div>
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                                {selectedDepartmentUnits.map(u => (
+                                                    <div key={u.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'var(--surface-card)', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
+                                                        <span className="material-icons-round" style={{ fontSize: 16, color: 'var(--helix-primary)', flexShrink: 0 }}>medical_services</span>
+                                                        <div style={{ flex: 1, minWidth: 0 }}>
+                                                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.name}</div>
+                                                            {u.description ? (
+                                                                <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.description}</div>
+                                                            ) : null}
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-ghost btn-sm"
+                                                            onClick={() => setPendingDelete({ kind: 'unit', id: u.id, label: u.name })}
+                                                            title="Delete unit"
+                                                            aria-label={`Delete ${u.name}`}
+                                                            style={{ color: 'var(--danger, #dc2626)' }}
+                                                        >
+                                                            <span className="material-icons-round" style={{ fontSize: 14 }}>delete</span>
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                                {selectedDepartmentUnits.length === 0 ? (
+                                                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No units linked to this department.</div>
+                                                ) : null}
+                                            </div>
+                                        </div>
+
+                                    </div>
                                 ) : (
                                     <div
                                         style={{
@@ -2378,16 +2590,39 @@ export default function DepartmentsManagement() {
                                     >
                                         <div style={{ textAlign: 'center', maxWidth: 360, color: 'var(--text-muted)' }}>
                                             <span className="material-icons-round" style={{ fontSize: 40, color: 'var(--text-disabled)', marginBottom: 12, display: 'block' }}>touch_app</span>
-                                            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>Choose a unit</div>
-                                            <div style={{ fontSize: 13, lineHeight: 1.5 }}>Select a unit on the left to edit details.</div>
+                                            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>Choose a department</div>
+                                            <div style={{ fontSize: 13, lineHeight: 1.5 }}>Select a department on the left to edit details.</div>
                                         </div>
                                     </div>
                                 )}
                             </section>
                         </div>
                     </div>
+                    )}
+                    </div>
                 </main>
             </div>
+            {rowMenu ? (
+                <div className="du-menu" role="menu" style={{ top: rowMenu.top, left: rowMenu.left }}>
+                    <button type="button" role="menuitem" className="du-menu__item" onClick={() => openUnit(rowMenu.id)}>
+                        <span className="material-icons-round" aria-hidden>edit</span>
+                        Edit
+                    </button>
+                    <button
+                        type="button"
+                        role="menuitem"
+                        className="du-menu__item du-menu__item--danger"
+                        onClick={() => {
+                            const unit = units.find(u => u.id === rowMenu.id);
+                            setRowMenu(null);
+                            if (unit) setPendingDelete({ kind: 'unit', id: unit.id, label: unit.name });
+                        }}
+                    >
+                        <span className="material-icons-round" aria-hidden>delete</span>
+                        Delete
+                    </button>
+                </div>
+            ) : null}
             {pendingDelete ? (
                 <div
                     role="dialog"

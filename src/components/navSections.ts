@@ -8,7 +8,7 @@ const navSections = [
         title: 'Setup',
         items: [
             { icon: 'home', label: 'Home', href: '/home' },
-            { icon: 'domain', label: 'Departments', href: '/departments' },
+            { icon: 'domain', label: 'Department & Units', href: '/departments' },
             { icon: 'bed', label: 'Beds', href: '/beds', clinical: true },
             { icon: 'badge', label: 'Roles', href: '/roles' },
             { icon: 'notifications_active', label: 'Escalation Config', href: '/escalation', clinical: true },
