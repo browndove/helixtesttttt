@@ -550,3 +550,9 @@
   line-height: 1.4;
   color: var(--text-muted, #6b7280);
 }
+
+.au-req {
+  margin-left: 2px;
+  font-style: normal;
+  color: var(--critical, #b42318);
+}

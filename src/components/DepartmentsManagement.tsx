@@ -168,10 +168,19 @@ const AU_SELECT_STYLE: React.CSSProperties = {
     width: '100%', height: 40, fontSize: 13, borderRadius: 10, borderColor: '#dfe3ea', background: '#fff',
 };
 
-/** The new unit's sign-up rooms as `rooms: [{ name }]`. The API ignores field names it doesn't know. */
-function unitRoomsForApi(roomNames: string[]): Record<string, unknown> {
-    return roomNames.length ? { rooms: roomNames.map(name => ({ name })) } : {};
+/**
+ * Roster fields for a new unit: whether each room gets its own roster, and the rooms as
+ * `rooms: [{ name }]` (only when they do). The API ignores field names it doesn't know.
+ */
+function unitRoomsForApi(separateRosters: boolean, roomNames: string[]): Record<string, unknown> {
+    return {
+        separate_room_rosters: separateRosters,
+        ...(separateRosters && roomNames.length ? { rooms: roomNames.map(name => ({ name })) } : {}),
+    };
 }
+
+/** Separate room rosters only make sense with at least this many rooms. */
+const MIN_SEPARATE_ROSTER_ROOMS = 2;
 
 /**
  * Makes sure every listed room exists under the unit. Create routes may ignore `rooms`, so
@@ -320,6 +329,8 @@ export default function DepartmentsManagement() {
     /** Set while moving an Other Departments entry to Primary Work Stations: that department's id. */
     const [newUnitFromDeptId, setNewUnitFromDeptId] = useState('');
     /** Department the unit belongs to; required for it to have a roster. */
+    /** Does each room in the workstation need its own roster? null until answered. */
+    const [newUnitSeparateRosters, setNewUnitSeparateRosters] = useState<boolean | null>(null);
     const [newUnitRosterRooms, setNewUnitRosterRooms] = useState<string[]>(['']);
     /** Scheduling-only facilities never see bed management, so every new unit is a workstation. */
     const [schedulingOnly, setSchedulingOnly] = useState(false);
@@ -710,9 +721,12 @@ export default function DepartmentsManagement() {
         ? null
         : schedulingOnly ? false : newUnitHasInpatientBeds;
     const newUnitRoomNames = newUnitRosterRooms.map(room => room.trim()).filter(Boolean);
+    const newUnitRostersReady = newUnitSeparateRosters === false
+        || (newUnitSeparateRosters === true && newUnitRoomNames.length >= MIN_SEPARATE_ROSTER_ROOMS);
     const newUnitReady = (newUnitIsOther && !!newUnitName.trim()) || !!newUnitName.trim()
         && newUnitBedsAnswer !== null
-        && (newUnitBedsAnswer === false || (!!newUnitBuilding.trim() && !!newUnitFloor.trim()));
+        && (newUnitBedsAnswer === false || (!!newUnitBuilding.trim() && !!newUnitFloor.trim()))
+        && newUnitRostersReady;
 
     /** Adds an empty room row after `index` (or at the end) and puts the cursor in it. */
     const addRosterRoomRow = (index?: number) => {
@@ -733,6 +747,7 @@ export default function DepartmentsManagement() {
         setNewUnitFloor('');
         setNewUnitHasInpatientBeds(null);
         setNewUnitRosterRooms(['']);
+        setNewUnitSeparateRosters(null);
         setNewUnitFromDeptId('');
     };
 
@@ -924,13 +939,21 @@ export default function DepartmentsManagement() {
             showToast('Floor is required');
             return;
         }
+        if (newUnitSeparateRosters === null) {
+            showToast('Say whether each room needs its own roster');
+            return;
+        }
+        if (newUnitSeparateRosters && newUnitRoomNames.length < MIN_SEPARATE_ROSTER_ROOMS) {
+            showToast(`Add at least ${MIN_SEPARATE_ROSTER_ROOMS} rooms, or choose one roster for the whole workstation`);
+            return;
+        }
         // Keep the link to a department of the same name (always the case when moving one here),
         // which also takes it off Other Departments.
         const linkedDeptId = newUnitFromDeptId
             || departments.find(d => nameKey(d.name) === nameKey(name))?.id
             || '';
         const rosterFields = {
-            ...unitRoomsForApi(newUnitRoomNames),
+            ...unitRoomsForApi(newUnitSeparateRosters === true, newUnitRoomNames),
             ...(linkedDeptId ? { department_id: linkedDeptId } : {}),
         };
         setAddingUnit(true);
@@ -958,7 +981,7 @@ export default function DepartmentsManagement() {
                 if (!res.ok) throw new Error(apiError(raw, 'Failed to add workstation'));
                 const rec = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
                 const created = parseCareUnit(raw) || parseCareUnit(rec.unit) || parseCareUnit(rec.ward) || parseCareUnit(rec.data);
-                const missingRooms = created ? await ensureUnitRooms(created.id, newUnitRoomNames) : [];
+                const missingRooms = created && newUnitSeparateRosters ? await ensureUnitRooms(created.id, newUnitRoomNames) : [];
                 if (missingRooms.length) showToast(`Saved, but couldn't add: ${missingRooms.join(', ')}`);
                 await fetchUnits();
                 if (created) setEditingUnit(created.id);
@@ -1018,7 +1041,7 @@ export default function DepartmentsManagement() {
             if (!res.ok) throw new Error(apiError(raw, 'Failed to add unit/workstation'));
             const rec = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
             const created = parseCareUnit(raw) || parseCareUnit(rec.unit) || parseCareUnit(rec.ward) || parseCareUnit(rec.data);
-            const missingRooms = created ? await ensureUnitRooms(created.id, newUnitRoomNames) : [];
+            const missingRooms = created && newUnitSeparateRosters ? await ensureUnitRooms(created.id, newUnitRoomNames) : [];
             if (missingRooms.length) showToast(`Saved, but couldn't add: ${missingRooms.join(', ')}`);
             await fetchUnits();
             if (created) setEditingUnit(created.id);
@@ -1715,8 +1738,8 @@ export default function DepartmentsManagement() {
                                         )}
 
                                         {newUnitBedsAnswer !== null && (
-                                            <div className="au-step au-step--last" data-done={!!newUnitName.trim() || undefined}>
-                                            <span className="au-step__dot" aria-hidden>{newUnitName.trim() ? <span className="material-icons-round" style={{ fontSize: 15 }}>check</span> : (newUnitBedsAnswer ? 3 : 2)}</span>
+                                            <div className="au-step au-step--last" data-done={(!!newUnitName.trim() && newUnitRostersReady) || undefined}>
+                                            <span className="au-step__dot" aria-hidden>{newUnitName.trim() && newUnitRostersReady ? <span className="material-icons-round" style={{ fontSize: 15 }}>check</span> : (newUnitBedsAnswer ? 3 : 2)}</span>
                                             <section className="au-card au-step__body">
                                                 <div className="au-card__head">
                                                     <span className="au-card__chip"><span className="material-icons-round" style={{ fontSize: 17 }}>groups</span></span>
@@ -1746,11 +1769,41 @@ export default function DepartmentsManagement() {
                                                                 )}
                                                             </div>
                                                     </div>
-                                                    <div className="au-rooms-head">
-                                                        <div className="au-row__label">Rooms, cubicles or offices <span className="au-optional">(optional)</span></div>
-                                                        <div className="au-row__desc">List every room staff can sign up to, e.g. Cubicle 1, Consulting Room 2. Each one can have its own roster. Leave empty if there are none.</div>
+                                                    <hr className="au-divider" />
+                                                    <div className="au-row">
+                                                        <div>
+                                                            <div className="au-row__label" id="au-rosters-q">Do the rooms here need separate rosters?</div>
+                                                            <div className="au-row__desc">Choose Yes if, for example, Consulting Room 1 and Consulting Room 2 are staffed separately.</div>
+                                                        </div>
+                                                        <div className="settings-pill-group" role="radiogroup" aria-labelledby="au-rosters-q" style={{ flexShrink: 0 }}>
+                                                            {([true, false] as const).map(value => (
+                                                                <button
+                                                                    key={String(value)}
+                                                                    type="button"
+                                                                    role="radio"
+                                                                    aria-checked={newUnitSeparateRosters === value}
+                                                                    className={`settings-pill${newUnitSeparateRosters === value ? ' active' : ''}`}
+                                                                    onClick={() => setNewUnitSeparateRosters(value)}
+                                                                    style={{ minWidth: 56 }}
+                                                                >
+                                                                    {value ? 'Yes' : 'No'}
+                                                                </button>
+                                                            ))}
+                                                        </div>
                                                     </div>
-                                                    {(
+                                                    {newUnitSeparateRosters === false && (
+                                                        <p className="au-note">
+                                                            <span className="material-icons-round" style={{ fontSize: 16 }}>check_circle</span>
+                                                            One roster covers the whole {newUnitBedsAnswer ? 'unit' : 'workstation'}.
+                                                        </p>
+                                                    )}
+                                                    {newUnitSeparateRosters === true && (
+                                                    <div className="au-rooms-head">
+                                                        <div className="au-row__label">Rooms, cubicles or offices<em className="au-req">*</em></div>
+                                                        <div className="au-row__desc">List each room that gets its own roster, e.g. Cubicle 1, Consulting Room 2. At least {MIN_SEPARATE_ROSTER_ROOMS}. Staff pick one when they sign up.</div>
+                                                    </div>
+                                                    )}
+                                                    {newUnitSeparateRosters === true && (
                                                         <div className="au-rooms">
                                                             {newUnitRosterRooms.map((room, index) => (
                                                                 <div className="au-room" key={index}>
@@ -1807,7 +1860,7 @@ export default function DepartmentsManagement() {
                                                             {newUnitIsOther ? ' · Other Departments' : (
                                                                 <>
                                                                     {' · '}{newUnitBedsAnswer ? 'Unit with beds' : 'Roster only'}
-                                                                    {' · '}{newUnitRoomNames.length ? `${newUnitRoomNames.length} room${newUnitRoomNames.length === 1 ? '' : 's'}` : 'No rooms'}
+                                                                    {' · '}{newUnitSeparateRosters ? `${newUnitRoomNames.length} room rosters` : 'One roster'}
                                                                 </>
                                                             )}
                                                         </span>
