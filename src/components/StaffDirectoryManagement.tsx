@@ -1170,6 +1170,11 @@ export default function StaffDirectoryManagement() {
     const [editWorkstationNames, setEditWorkstationNames] = useState<Record<string, string>>({});
     /** As loaded from GET /staff/{id}; null until loaded, so an unloaded form never overwrites them. */
     const [editWorkstationsOriginal, setEditWorkstationsOriginal] = useState<{ primary: string; others: string[] } | null>(null);
+    /** Room/cubicle within the main workstation; staff in a room see that room's roster. */
+    const [editPrimaryRoom, setEditPrimaryRoom] = useState('');
+    const [editPrimaryRoomOriginal, setEditPrimaryRoomOriginal] = useState('');
+    /** Rooms of the chosen main workstation; null while loading. */
+    const [primaryRooms, setPrimaryRooms] = useState<string[] | null>([]);
     const [savingEdit, setSavingEdit] = useState(false);
     const [activeTab, setActiveTab] = useState<StaffTab>('directory');
     const [pendingJoinCount, setPendingJoinCount] = useState(0);
@@ -1707,6 +1712,8 @@ export default function StaffDirectoryManagement() {
         setEditWorkstationsOriginal(null);
         setEditPrimaryWorkstation('');
         setEditOtherWorkstations([]);
+        setEditPrimaryRoom('');
+        setEditPrimaryRoomOriginal('');
         if (!editingStaffId) return;
         let canceled = false;
         (async () => {
@@ -1717,8 +1724,11 @@ export default function StaffDirectoryManagement() {
                 const current = splitStaffWorkstations(list);
                 if (canceled) return;
                 setEditWorkstationNames(Object.fromEntries(list.filter(w => w.id).map(w => [w.id, w.name])));
+                const room = list.find(w => w.is_primary)?.room || '';
                 setEditPrimaryWorkstation(current.primary);
                 setEditOtherWorkstations(current.others);
+                setEditPrimaryRoom(room);
+                setEditPrimaryRoomOriginal(room);
                 setEditWorkstationsOriginal(current);
             } catch {
                 // Leave the pickers disabled; saving then leaves workstations untouched.
@@ -1726,6 +1736,31 @@ export default function StaffDirectoryManagement() {
         })();
         return () => { canceled = true; };
     }, [editingStaffId]);
+
+    // Rooms of the chosen main workstation: from the units list, or GET /units/{id}/rooms when
+    // the list only gives a count.
+    useEffect(() => {
+        const unitId = editPrimaryWorkstation && editPrimaryWorkstation !== 'not_applicable' ? editPrimaryWorkstation : '';
+        if (!unitId) { setPrimaryRooms([]); return; }
+        const unit = careUnits?.find(u => u.id === unitId);
+        const listed = (unit?.rooms || []).map(r => (r.name || r.number || '').trim()).filter(Boolean);
+        if (unit && listed.length >= (unit.room_count || 0)) { setPrimaryRooms(listed); return; }
+        let canceled = false;
+        setPrimaryRooms(null);
+        (async () => {
+            try {
+                const res = await fetch(`/api/proxy/units/${unitId}/rooms`, { credentials: 'include' });
+                const raw = res.ok ? await res.json().catch(() => null) as unknown : null;
+                const rec = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+                const items = (Array.isArray(raw) ? raw : Array.isArray(rec.rooms) ? rec.rooms : Array.isArray(rec.data) ? rec.data : []) as Array<Record<string, unknown>>;
+                const names = items.map(r => String(r?.name ?? r?.number ?? '').trim()).filter(Boolean);
+                if (!canceled) setPrimaryRooms(names.length ? names : listed);
+            } catch {
+                if (!canceled) setPrimaryRooms(listed);
+            }
+        })();
+        return () => { canceled = true; };
+    }, [editPrimaryWorkstation, careUnits]);
 
     const toggleSort = (key: Exclude<SortKey, 'response_order'>) => {
         if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
@@ -2627,9 +2662,17 @@ export default function StaffDirectoryManagement() {
                 (editWorkstationsOriginal!.primary && editWorkstationsOriginal!.primary !== 'not_applicable' ? editWorkstationsOriginal!.primary : '') !== mainWorkstation
                 || [...editWorkstationsOriginal!.others].sort().join(',') !== [...wantedOthers].sort().join(',')
             );
-            if (workstationsChanged) {
+            const needsRoom = Boolean(mainWorkstation) && (primaryRooms?.length ?? 0) > 0;
+            if (needsRoom && !editPrimaryRoom.trim()) {
+                showToast('Choose the room or cubicle in their main workstation', 'error');
+                return;
+            }
+            const roomChanged = Boolean(editWorkstationsOriginal) && editPrimaryRoom.trim() !== editPrimaryRoomOriginal.trim();
+            if (workstationsChanged || roomChanged) {
                 payload.primary_workstation_id = mainWorkstation || 'not_applicable';
                 payload.workstation_ids = mainWorkstation ? [mainWorkstation, ...wantedOthers] : ['not_applicable'];
+                // Room within the main workstation ('' when it has none).
+                payload.room_cubicle = needsRoom ? editPrimaryRoom.trim() : '';
             }
             const res = await fetch(staffUrl(`/api/proxy/staff/${selected.id}`), {
                 method: 'PUT',
@@ -3701,6 +3744,7 @@ export default function StaffDirectoryManagement() {
                                                 <CustomSelect
                                                     value={editPrimaryWorkstation}
                                                     onChange={v => {
+                                                        if (v !== editPrimaryWorkstation) setEditPrimaryRoom('');
                                                         setEditPrimaryWorkstation(v);
                                                         setEditOtherWorkstations(prev => prev.filter(id => id !== v));
                                                     }}
@@ -3711,6 +3755,20 @@ export default function StaffDirectoryManagement() {
                                                     disabled={savingEdit || !editWorkstationsOriginal}
                                                 />
                                             </FormField>
+                                            {editPrimaryWorkstation && editPrimaryWorkstation !== 'not_applicable' && (primaryRooms === null || primaryRooms.length > 0) && (
+                                                <FormField label="Room / cubicle" full hint="Their roster is this room's roster.">
+                                                    <CustomSelect
+                                                        value={editPrimaryRoom}
+                                                        onChange={setEditPrimaryRoom}
+                                                        options={[
+                                                            ...(editPrimaryRoom && !(primaryRooms || []).includes(editPrimaryRoom) ? [{ label: editPrimaryRoom, value: editPrimaryRoom }] : []),
+                                                            ...(primaryRooms || []).map(name => ({ label: name, value: name })),
+                                                        ]}
+                                                        placeholder={primaryRooms === null ? 'Loading rooms…' : 'Choose a room'}
+                                                        disabled={savingEdit || primaryRooms === null || !editWorkstationsOriginal}
+                                                    />
+                                                </FormField>
+                                            )}
                                             {editPrimaryWorkstation && editPrimaryWorkstation !== 'not_applicable' && (careUnits?.length ?? 0) > 1 && (
                                                 <FormField label="Also works in" optional full>
                                                     <UnitMultiPicker

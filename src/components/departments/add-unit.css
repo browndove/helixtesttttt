@@ -572,3 +572,15 @@
     height: max(560px, calc(100vh - 140px));
   }
 }
+
+.au-rooms-head {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.au-rooms-head + .au-rooms {
+  margin-top: 12px;
+  padding-top: 0;
+  border-top: none;
+}

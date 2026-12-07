@@ -130,6 +130,8 @@ export async function PUT(
         if (Array.isArray(body.workstation_ids)) {
             forward.workstation_ids = body.workstation_ids.map(id => String(id || '').trim()).filter(Boolean);
         }
+        // Room/cubicle within the main workstation ('' clears it).
+        if (typeof body.room_cubicle === 'string') forward.room_cubicle = body.room_cubicle.trim();
 
         const upstream = await buildTenantUpstreamUrl(req, API_BASE_URL, `/api/v1/staff/${id}`);
 
