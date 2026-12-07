@@ -15,24 +15,34 @@ export type ActiveUsers = {
     clinical_tool_users: number | null;
 };
 
-export type OverlapPair = {
-    a: string;
-    a_label: string;
-    a_users: number;
-    b: string;
-    b_label: string;
-    b_users: number;
-    both: number;
-    a_also_b_pct: number;
-    b_also_a_pct: number;
-    overlap_pct: number;
+/** One feature's users split into those who used only it and those who also used others. */
+export type FeatureReach = {
+    id: string;
+    label: string;
+    users: number;
+    only_this: number;
+    also_others: number;
+    also_others_pct: number;
 };
 
+/** An exact set of features some people used. Each person is in one combination. */
+export type FeatureCombination = {
+    features: string[];
+    labels: string[];
+    users: number;
+    pct: number;
+};
+
+/** How features overlap across all of them at once (Dec 2026 shape; pairs/only were removed). */
 export type FeatureOverlap = {
+    /** Different people who used any feature: the true headline, never the sum of features. */
     users_with_any_feature: number;
+    multi_feature_users: number;
+    multi_feature_pct: number;
+    avg_features_per_user: number;
     features_per_user: { features: number; users: number }[];
-    only: { id: string; label: string; users: number }[];
-    pairs: OverlapPair[];
+    by_feature: FeatureReach[];
+    combinations: FeatureCombination[];
 };
 
 export type UsageInsights = {
@@ -69,26 +79,11 @@ function parseFeatureOverlap(raw: unknown): FeatureOverlap | null {
     const r = rec(raw);
     if (!r) return null;
     const list = (v: unknown) => (Array.isArray(v) ? v : []);
-    const pairs = list(r.pairs).flatMap((item): OverlapPair[] => {
-        const p = rec(item);
-        const a = p ? str(p.a) : '';
-        const b = p ? str(p.b) : '';
-        if (!p || !a || !b) return [];
-        return [{
-            a,
-            a_label: str(p.a_label) || a,
-            a_users: num(p.a_users),
-            b,
-            b_label: str(p.b_label) || b,
-            b_users: num(p.b_users),
-            both: num(p.both),
-            a_also_b_pct: num(p.a_also_b_pct),
-            b_also_a_pct: num(p.b_also_a_pct),
-            overlap_pct: num(p.overlap_pct),
-        }];
-    });
     return {
         users_with_any_feature: num(r.users_with_any_feature),
+        multi_feature_users: num(r.multi_feature_users),
+        multi_feature_pct: num(r.multi_feature_pct),
+        avg_features_per_user: num(r.avg_features_per_user),
         features_per_user: list(r.features_per_user)
             .flatMap(item => {
                 const f = rec(item);
@@ -96,12 +91,35 @@ function parseFeatureOverlap(raw: unknown): FeatureOverlap | null {
             })
             .filter(row => row.features > 0)
             .sort((x, y) => x.features - y.features),
-        only: list(r.only).flatMap(item => {
-            const o = rec(item);
-            const id = o ? str(o.id) : '';
-            return o && id ? [{ id, label: str(o.label) || id, users: num(o.users) }] : [];
+        by_feature: list(r.by_feature).flatMap((item): FeatureReach[] => {
+            const f = rec(item);
+            const id = f ? str(f.id) : '';
+            if (!f || !id) return [];
+            const users = num(f.users);
+            const only = num(f.only_this);
+            const also = f.also_others !== undefined ? num(f.also_others) : Math.max(0, users - only);
+            return [{
+                id,
+                label: str(f.label) || id,
+                users,
+                only_this: only,
+                also_others: also,
+                also_others_pct: f.also_others_pct !== undefined ? num(f.also_others_pct) : (users > 0 ? (also / users) * 100 : 0),
+            }];
         }),
-        pairs,
+        combinations: list(r.combinations).flatMap((item): FeatureCombination[] => {
+            const c = rec(item);
+            if (!c) return [];
+            const features = list(c.features).map(str).filter(Boolean);
+            if (!features.length) return [];
+            const labels = list(c.labels).map(str);
+            return [{
+                features,
+                labels: features.map((id, i) => labels[i] || id),
+                users: num(c.users),
+                pct: num(c.pct),
+            }];
+        }),
     };
 }
 
