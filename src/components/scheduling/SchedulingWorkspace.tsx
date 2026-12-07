@@ -12,6 +12,7 @@ import './scheduling.css';
 import './roster.css';
 import ClockRulesTab from './ClockRulesTab';
 import LeaveYearTab from './LeaveYearTab';
+import ShiftTypesTab from './ShiftTypesTab';
 import RosterVisibilityTab from './RosterVisibilityTab';
 import { Empty, Icon, type Notify } from './roster-ui';
 
@@ -21,12 +22,14 @@ import { Empty, Icon, type Notify } from './roster-ui';
  * Scheduling on/off is in Settings, under Facility.
  */
 
-type Tab = 'locations' | 'clock-rules' | 'visibility' | 'leave-year';
+type Tab = 'locations' | 'clock-rules' | 'shift-types' | 'visibility' | 'leave-year';
 type Toast = { message: string; variant: 'success' | 'error' | 'info' };
 
 const TABS: Array<{ id: Tab; icon: string; label: string; sub: string }> = [
     { id: 'locations', icon: 'travel_explore', label: 'Clock-in locations', sub: 'Where staff can clock in' },
     { id: 'clock-rules', icon: 'schedule', label: 'Clock-in rules', sub: 'Time zone, grace and auto clock-out' },
+    // Standard shift codes (ShiftTypesTab) are built but hidden for now; add this back to show them:
+    // { id: 'shift-types', icon: 'view_timeline', label: 'Standard shift codes', sub: 'Codes new workstations copy' },
     { id: 'visibility', icon: 'visibility', label: 'Roster visibility', sub: 'What staff see of other departments' },
     { id: 'leave-year', icon: 'beach_access', label: 'Leave year', sub: 'When staff can pick annual leave' },
 ];
@@ -107,6 +110,7 @@ export default function SchedulingWorkspace() {
         switch (tab) {
             case 'locations': return <FacilityGeofence embedded />;
             case 'clock-rules': return <ClockRulesTab onNotify={notify} onOpenLocations={() => go('locations')} />;
+            case 'shift-types': return <ShiftTypesTab onNotify={notify} />;
             case 'visibility': return <RosterVisibilityTab people={people} onNotify={notify} />;
             case 'leave-year': return <LeaveYearTab onNotify={notify} />;
         }
