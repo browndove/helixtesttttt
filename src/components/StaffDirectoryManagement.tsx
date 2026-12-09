@@ -49,6 +49,34 @@ const STAFF_CACHE_DEPTS = '/api/proxy/departments';
 const STAFF_PASSWORD_RESET_ENABLED = true;
 
 /** Appends ?facility_id= only for internal act-as; tenant admins use session-scoped proxy auth. */
+/** One row of GET /staff/workstation-filters. rooms[] is empty unless its rooms have their own rosters. */
+type WorkstationFilterOption = {
+    unit_id: string;
+    name: string;
+    staff_count: number;
+    rooms: { name: string; staff_count: number }[];
+};
+
+function parseWorkstationFilters(raw: unknown): WorkstationFilterOption[] | null {
+    const rec = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+    const list = Array.isArray(raw) ? raw : Array.isArray(rec?.workstations) ? rec.workstations as unknown[] : null;
+    if (!list) return null;
+    return list.flatMap(item => {
+        const w = item && typeof item === 'object' ? item as Record<string, unknown> : null;
+        const id = w ? String(w.unit_id ?? w.id ?? '').trim() : '';
+        if (!w || !id) return [];
+        const rooms = (Array.isArray(w.rooms) ? w.rooms : []).flatMap(r => {
+            const room = r && typeof r === 'object' ? r as Record<string, unknown> : null;
+            const name = room ? String(room.name ?? '').trim() : '';
+            return room && name ? [{ name, staff_count: Number(room.staff_count) || 0 }] : [];
+        });
+        return [{ unit_id: id, name: String(w.name ?? '').trim() || 'Workstation', staff_count: Number(w.staff_count) || 0, rooms }];
+    });
+}
+
+/** "1" reads as "Room 1"; names that already say what they are stay as they are. */
+const roomLabel = (name: string) => (/^[a-z]?\d+$|^[a-z]$/i.test(name) ? `Room ${name}` : name);
+
 function staffUrl(path: string): string {
     if (!readClientSupportModeFromDocument()) return path;
     const fid = getCachedClientFacilityId() || readHelixFacilityIdFromDocument();
@@ -1145,6 +1173,12 @@ export default function StaffDirectoryManagement() {
     const [deptFilter, setDeptFilter] = useState('all');
     /** 'all', 'none' (no workstation) or a workstation id. */
     const [workstationFilter, setWorkstationFilter] = useState('all');
+    /** A room of the filtered workstation (its name as the API sends it), or 'all'. */
+    const [roomFilter, setRoomFilter] = useState('all');
+    /** From GET /staff/workstation-filters; null until loaded or when the API doesn't have it. */
+    const [workstationFilterList, setWorkstationFilterList] = useState<WorkstationFilterOption[] | null>(null);
+    /** Staff ids the API returns for the workstation/room filter; null while loading or unavailable. */
+    const [serverFilterIds, setServerFilterIds] = useState<Set<string> | null>(null);
     const [selected, setSelected] = useState<StaffMember | null>(null);
     const [editingSelected, setEditingSelected] = useState(false);
     const [editFirstName, setEditFirstName] = useState('');
@@ -1432,8 +1466,17 @@ export default function StaffDirectoryManagement() {
 
     const departments = useMemo(() => ['all', ...departmentOptions], [departmentOptions]);
 
-    // Workstation filter: every workstation someone is on, with a head count.
+    // Workstation filter: the API's list (every workstation, with counts) when it has one,
+    // otherwise every workstation someone is on, counted from the loaded staff.
     const workstationFilterOptions = useMemo(() => {
+        if (workstationFilterList) {
+            const none = staff.filter(s => !(s.workstations || []).length).length;
+            return [
+                { value: 'all', label: 'All workstations' },
+                ...workstationFilterList.map(w => ({ value: w.unit_id, label: `${w.name} (${w.staff_count})`, triggerLabel: w.name })),
+                { value: 'none', label: `No workstation (${none})`, triggerLabel: 'No workstation' },
+            ];
+        }
         const counts = new Map<string, { name: string; n: number }>();
         let none = 0;
         for (const s of staff) {
@@ -1452,9 +1495,45 @@ export default function StaffDirectoryManagement() {
             ...list,
             { value: 'none', label: `No workstation (${none})`, triggerLabel: 'No workstation' },
         ];
-    }, [staff]);
+    }, [staff, workstationFilterList]);
     // A filter for a workstation nobody is on any more falls back to all.
     const workstationFilterValue = workstationFilterOptions.some(o => o.value === workstationFilter) ? workstationFilter : 'all';
+    const filteredWorkstationRooms = useMemo(
+        () => workstationFilterList?.find(w => w.unit_id === workstationFilterValue)?.rooms ?? [],
+        [workstationFilterList, workstationFilterValue],
+    );
+    const roomFilterValue = filteredWorkstationRooms.some(r => r.name === roomFilter) ? roomFilter : 'all';
+
+    useEffect(() => {
+        let canceled = false;
+        void (async () => {
+            try {
+                const res = await fetch(staffUrl('/api/proxy/staff/workstation-filters'), { credentials: 'include' });
+                if (!res.ok) return;
+                const parsed = parseWorkstationFilters(await res.json());
+                if (!canceled && parsed) setWorkstationFilterList(parsed);
+            } catch { /* falls back to counting loaded staff */ }
+        })();
+        return () => { canceled = true; };
+    }, [staff.length]);
+
+    // Workstation (and room) filtering is done by the API, which knows rooms; the loaded list
+    // is matched against the ids it returns. Until they arrive, filter by workstation locally.
+    useEffect(() => {
+        setServerFilterIds(null);
+        if (workstationFilterValue === 'all' || workstationFilterValue === 'none') return;
+        let canceled = false;
+        void (async () => {
+            try {
+                const { ok, data } = await fetchAllStaffPayload(
+                    { credentials: 'include' },
+                    { unit_id: workstationFilterValue, room: roomFilterValue === 'all' ? undefined : roomFilterValue },
+                );
+                if (!canceled && ok && data != null) setServerFilterIds(new Set(parseStaffList(data).map(s => s.id)));
+            } catch { /* keep the local workstation match */ }
+        })();
+        return () => { canceled = true; };
+    }, [workstationFilterValue, roomFilterValue]);
     const deptNameToId = useMemo(() => {
         const m = new Map<string, string>();
         deptIdToName.forEach((name, id) => {
@@ -1935,7 +2014,9 @@ export default function StaffDirectoryManagement() {
             const matchDept = deptFilter === 'all' || s.dept === deptFilter;
             const ws = s.workstations || [];
             const matchWorkstation = workstationFilterValue === 'all'
-                || (workstationFilterValue === 'none' ? ws.length === 0 : ws.some(w => w.id === workstationFilterValue));
+                || (workstationFilterValue === 'none'
+                    ? ws.length === 0
+                    : serverFilterIds ? serverFilterIds.has(s.id) : ws.some(w => w.id === workstationFilterValue));
             const matchStatus = statusFilter === 'logged_out'
                 ? (!isStaffOnline(s, onlineIdSet) && isStaffLoggedOut(s, loggedOutKeys))
                 : (statusFilter === 'all' || s.status === statusFilter);
@@ -1976,7 +2057,7 @@ export default function StaffDirectoryManagement() {
             const d = av.localeCompare(bv, undefined, { sensitivity: 'base', numeric: true });
             return (sortDir === 'asc' ? d : -d) || byName(a, b);
         });
-    }, [staffForList, search, deptFilter, workstationFilterValue, statusFilter, sortKey, sortDir, lastSeenByKey, onlineIdSet, loggedOutKeys]);
+    }, [staffForList, search, deptFilter, workstationFilterValue, serverFilterIds, statusFilter, sortKey, sortDir, lastSeenByKey, onlineIdSet, loggedOutKeys]);
 
     const staffTotalPages = useMemo(() => Math.max(1, Math.ceil(filtered.length / staffPageSize)), [filtered.length, staffPageSize]);
     const paginatedFiltered = useMemo(
@@ -2034,7 +2115,7 @@ export default function StaffDirectoryManagement() {
 
     useEffect(() => {
         setStaffPage(1);
-    }, [search, deptFilter, workstationFilter, statusFilter, sortKey, sortDir]);
+    }, [search, deptFilter, workstationFilter, roomFilter, statusFilter, sortKey, sortDir]);
 
     useEffect(() => {
         if (staffPage > staffTotalPages) setStaffPage(staffTotalPages);
@@ -2990,12 +3071,26 @@ export default function StaffDirectoryManagement() {
                         <div style={{ minWidth: 240 }}>
                             <CustomSelect
                                 value={workstationFilterValue}
-                                onChange={setWorkstationFilter}
+                                onChange={v => { setWorkstationFilter(v); setRoomFilter('all'); }}
                                 options={workstationFilterOptions}
                                 placeholder="All workstations"
                                 searchPlaceholder="Search workstations"
                             />
                         </div>
+                        {filteredWorkstationRooms.length > 0 && (
+                            <div style={{ minWidth: 180 }}>
+                                <CustomSelect
+                                    value={roomFilterValue}
+                                    onChange={setRoomFilter}
+                                    options={[
+                                        { value: 'all', label: 'All rooms', triggerLabel: 'All rooms' },
+                                        ...filteredWorkstationRooms.map(r => ({ value: r.name, label: `${roomLabel(r.name)} (${r.staff_count})`, triggerLabel: roomLabel(r.name) })),
+                                    ]}
+                                    placeholder="All rooms"
+                                    searchable={false}
+                                />
+                            </div>
+                        )}
                         <div style={{ width: 1, height: 20, background: 'var(--border-subtle)' }} />
                         {!loading && onlineInFiltered > 0 && (
                             <div
@@ -3289,7 +3384,7 @@ export default function StaffDirectoryManagement() {
                                             <tr>
                                                 <td colSpan={loggedOutKeys.size > 0 ? 13 : 12} style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--text-muted)', fontSize: 13 }}>
                                                     <span className="material-icons-round" style={{ fontSize: 24, display: 'block', marginBottom: 8, opacity: 0.4 }}>person_off</span>
-                                                    {search || deptFilter !== 'all' || workstationFilterValue !== 'all' || statusFilter !== 'all' ? 'No staff match your filters.' : 'No staff members yet. Add staff above to get started.'}
+                                                    {search || deptFilter !== 'all' || workstationFilterValue !== 'all' || roomFilterValue !== 'all' || statusFilter !== 'all' ? 'No staff match your filters.' : 'No staff members yet. Add staff above to get started.'}
                                                 </td>
                                             </tr>
                                         )}

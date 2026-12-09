@@ -15,6 +15,9 @@ export type ActiveUsers = {
     clinical_tool_users: number | null;
 };
 
+/** Another feature that some of this feature's users also used. pct = users ÷ this feature's users. */
+export type AlsoUses = { id: string; label: string; users: number; pct: number };
+
 /** One feature's users split into those who used only it and those who also used others. */
 export type FeatureReach = {
     id: string;
@@ -23,7 +26,22 @@ export type FeatureReach = {
     only_this: number;
     also_others: number;
     also_others_pct: number;
+    /** Opens (questions for Ask Nexa). null on older backends. */
+    opens: number | null;
+    /** Opens by the middle user of this feature. */
+    median_opens: number | null;
+    /** Opens by the heaviest user, and their share of all opens. */
+    top_user_opens: number | null;
+    top_user_share_pct: number | null;
+    /** People who used it on 2+ different days. */
+    repeat_users: number | null;
+    repeat_users_pct: number | null;
+    /** Sorted by users, highest first; a missing pair means 0. Not symmetric. */
+    also_uses: AlsoUses[];
 };
+
+/** People grouped by how many features they used: bands 1 / 2–3 / 4–6 / 7+ (max 0 = no limit). */
+export type BreadthBand = { label: string; min: number; max: number; users: number; pct: number };
 
 /** An exact set of features some people used. Each person is in one combination. */
 export type FeatureCombination = {
@@ -40,6 +58,12 @@ export type FeatureOverlap = {
     multi_feature_users: number;
     multi_feature_pct: number;
     avg_features_per_user: number;
+    median_features_per_user: number | null;
+    breadth: BreadthBand[];
+    /** All feature opens in the window, and per person who used any feature. */
+    opens: number | null;
+    opens_per_user: number | null;
+    median_opens_per_user: number | null;
     features_per_user: { features: number; users: number }[];
     by_feature: FeatureReach[];
     combinations: FeatureCombination[];
@@ -84,6 +108,18 @@ function parseFeatureOverlap(raw: unknown): FeatureOverlap | null {
         multi_feature_users: num(r.multi_feature_users),
         multi_feature_pct: num(r.multi_feature_pct),
         avg_features_per_user: num(r.avg_features_per_user),
+        median_features_per_user: optNum(r.median_features_per_user),
+        breadth: list(r.breadth).flatMap((item): BreadthBand[] => {
+            const b = rec(item);
+            if (!b) return [];
+            const min = num(b.min);
+            const max = num(b.max);
+            const label = str(b.label) || (max === 0 ? `${min}+` : min === max ? String(min) : `${min}–${max}`);
+            return [{ label, min, max, users: num(b.users), pct: num(b.pct) }];
+        }).sort((x, y) => x.min - y.min),
+        opens: optNum(r.opens),
+        opens_per_user: optNum(r.opens_per_user),
+        median_opens_per_user: optNum(r.median_opens_per_user),
         features_per_user: list(r.features_per_user)
             .flatMap(item => {
                 const f = rec(item);
@@ -105,6 +141,19 @@ function parseFeatureOverlap(raw: unknown): FeatureOverlap | null {
                 only_this: only,
                 also_others: also,
                 also_others_pct: f.also_others_pct !== undefined ? num(f.also_others_pct) : (users > 0 ? (also / users) * 100 : 0),
+                opens: optNum(f.opens),
+                median_opens: optNum(f.median_opens),
+                top_user_opens: optNum(f.top_user_opens),
+                top_user_share_pct: optNum(f.top_user_share_pct),
+                repeat_users: optNum(f.repeat_users),
+                repeat_users_pct: optNum(f.repeat_users_pct),
+                also_uses: list(f.also_uses).flatMap((item): AlsoUses[] => {
+                    const a = rec(item);
+                    const otherId = a ? str(a.id) : '';
+                    if (!a || !otherId || otherId === id) return [];
+                    const n = num(a.users);
+                    return [{ id: otherId, label: str(a.label) || otherId, users: n, pct: a.pct !== undefined ? num(a.pct) : (users > 0 ? (n / users) * 100 : 0) }];
+                }).sort((x, y) => y.users - x.users),
             }];
         }),
         combinations: list(r.combinations).flatMap((item): FeatureCombination[] => {

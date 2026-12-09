@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
     try {
         const { searchParams } = new URL(req.url);
         const query: Record<string, string | undefined> = {};
-        for (const param of ['page_size', 'page_id', 'role', 'job_title', 'status', 'search'] as const) {
+        for (const param of ['page_size', 'page_id', 'role', 'job_title', 'status', 'search', 'unit_id', 'room', 'site_id'] as const) {
             const value = searchParams.get(param);
             if (value) query[param] = value;
         }

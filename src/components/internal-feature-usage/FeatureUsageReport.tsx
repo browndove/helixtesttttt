@@ -360,12 +360,26 @@ export default function FeatureUsageReport({
             out.push({ key: 'unique', label: 'Active users', value: fmtInt(summary.uniqueUsers), foot: 'In the selected period' });
             out.push({ key: 'dau', label: 'Active on a typical day', value: fmtOne(summary.avgDau), foot: 'Average per day', trend: summary.usersTrend });
         }
-        out.push({
-            key: 'opens',
-            label: 'Feature opens',
-            value: fmtInt(summary.totalOpens),
-            foot: <><b>{fmtOne(summary.opensPerUser)}</b> per active person</>,
-        });
+        // Whole-window figures from feature_overlap, unless the feature filter narrows the page.
+        const allFeatures = features.length === metrics.features.length;
+        if (overlap && allFeatures && overlap.opens !== null && overlap.opens_per_user !== null) {
+            out.push({
+                key: 'opens',
+                label: 'Feature opens',
+                info: 'Screen opens across all features, with Ask Nexa counted as questions. Per person divides by the people who used at least one feature. The median is the middle person, so one heavy user doesn’t move it.',
+                value: fmtInt(overlap.opens),
+                foot: overlap.median_opens_per_user !== null
+                    ? <><b>{fmtOne(overlap.median_opens_per_user)}</b> typical, <b>{fmtOne(overlap.opens_per_user)}</b> average per person</>
+                    : <><b>{fmtOne(overlap.opens_per_user)}</b> per person who used a feature</>,
+            });
+        } else {
+            out.push({
+                key: 'opens',
+                label: 'Feature opens',
+                value: fmtInt(summary.totalOpens),
+                foot: <><b>{fmtOne(summary.opensPerUser)}</b> per active person</>,
+            });
+        }
         out.push({
             key: 'ask',
             label: 'Helix AI questions',
@@ -373,7 +387,7 @@ export default function FeatureUsageReport({
             foot: <>From <b>{people(ask.unique_users)}</b></>,
         });
         return out;
-    }, [active, metrics.to, summary, ask]);
+    }, [active, metrics.to, metrics.features.length, features.length, overlap, summary, ask]);
 
     const peakDay = useMemo(() => {
         if (byDay.length === 0) return null;

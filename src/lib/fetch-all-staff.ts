@@ -6,12 +6,20 @@ export const STAFF_LIST_PAGE_SIZE = 100;
 /** Cache key for the merged full staff list (not a real URL query). */
 export const STAFF_CACHE_LIST_KEY = '/api/proxy/staff?all';
 
-function staffListPageUrl(pageId: number, pageSize = STAFF_LIST_PAGE_SIZE, facilityId?: string): string {
+/** Server-side list filters: a workstation (unit id), and optionally one of its rooms. */
+export type StaffListFilters = { unit_id?: string; room?: string };
+
+function staffListPageUrl(pageId: number, pageSize = STAFF_LIST_PAGE_SIZE, facilityId?: string, filters?: StaffListFilters): string {
     const params = new URLSearchParams({
         page_size: String(pageSize),
         page_id: String(pageId),
     });
     if (facilityId) params.set('facility_id', facilityId);
+    if (filters?.unit_id) {
+        params.set('unit_id', filters.unit_id);
+        // The API rejects room without unit_id.
+        if (filters.room) params.set('room', filters.room);
+    }
     return `/api/proxy/staff?${params.toString()}`;
 }
 
@@ -78,6 +86,7 @@ const MAX_STAFF_PAGES = 500;
  */
 export async function fetchAllStaffPayload(
     init?: RequestInit,
+    filters?: StaffListFilters,
 ): Promise<{ ok: boolean; data: unknown }> {
     const allRows: unknown[] = [];
     let pageId = 1;
@@ -87,7 +96,7 @@ export async function fetchAllStaffPayload(
         : undefined;
 
     while (pageId <= MAX_STAFF_PAGES) {
-        const pageUrl = staffListPageUrl(pageId, STAFF_LIST_PAGE_SIZE, facilityId);
+        const pageUrl = staffListPageUrl(pageId, STAFF_LIST_PAGE_SIZE, facilityId, filters);
         const res = await fetch(pageUrl, init);
         if (!res.ok) {
             if (pageId === 1) return { ok: false, data: null };
