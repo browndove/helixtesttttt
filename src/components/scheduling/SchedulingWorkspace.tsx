@@ -3,15 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import FacilityGeofence from '@/components/geofence/FacilityGeofence';
 import { MacVibrancyToast, MacVibrancyToastPortal, macToastLeading } from '@/components/MacVibrancyToast';
-import { SCHEDULING_OFF_MESSAGE } from '@/lib/roster-api';
+import { fetchAllStaffPayload } from '@/lib/fetch-all-staff';
+import { personFromStaff, SCHEDULING_OFF_MESSAGE, type Person } from '@/lib/roster-api';
 import { FACILITY_SCHEDULING_EVENT, readCachedSchedulingEnabled } from '@/lib/facility-product';
 import TopBar from '@/components/TopBar';
 import '@/components/glass/glass-page.css';
 import './scheduling.css';
 import './roster.css';
 import ClockRulesTab from './ClockRulesTab';
-import LeaveYearTab from './LeaveYearTab';
 import ShiftTypesTab from './ShiftTypesTab';
+import RosterVisibilityTab from './RosterVisibilityTab';
 import { Empty, Icon, type Notify } from './roster-ui';
 
 /**
@@ -20,7 +21,7 @@ import { Empty, Icon, type Notify } from './roster-ui';
  * Scheduling on/off is in Settings, under Facility.
  */
 
-type Tab = 'locations' | 'clock-rules' | 'shift-types' | 'leave-year';
+type Tab = 'locations' | 'clock-rules' | 'shift-types' | 'visibility';
 type Toast = { message: string; variant: 'success' | 'error' | 'info' };
 
 const TABS: Array<{ id: Tab; icon: string; label: string; sub: string }> = [
@@ -28,7 +29,7 @@ const TABS: Array<{ id: Tab; icon: string; label: string; sub: string }> = [
     { id: 'clock-rules', icon: 'schedule', label: 'Clock-in rules', sub: 'Time zone, grace and auto clock-out' },
     // Standard shift codes (ShiftTypesTab) are built but hidden for now; add this back to show them:
     // { id: 'shift-types', icon: 'view_timeline', label: 'Standard shift codes', sub: 'Codes new workstations copy' },
-    { id: 'leave-year', icon: 'beach_access', label: 'Leave year', sub: 'When staff can pick annual leave' },
+    { id: 'visibility', icon: 'visibility', label: 'Roster visibility', sub: 'What staff see of other departments' },
 ];
 
 function tabFromHash(): Tab {
@@ -38,8 +39,16 @@ function tabFromHash(): Tab {
     return (TABS.some(t => t.id === h) ? h : 'locations') as Tab;
 }
 
+function listOf(raw: unknown, keys: string[]): Record<string, unknown>[] {
+    if (Array.isArray(raw)) return raw as Record<string, unknown>[];
+    const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    for (const k of keys) if (Array.isArray(rec[k])) return rec[k] as Record<string, unknown>[];
+    return [];
+}
+
 export default function SchedulingWorkspace() {
     const [tab, setTab] = useState<Tab>('locations');
+    const [people, setPeople] = useState<Person[]>([]);
     /** True once the facility has scheduling turned off (from Settings, the sidebar's load, or a 403). */
     const [schedulingOff, setSchedulingOff] = useState(false);
 
@@ -71,6 +80,17 @@ export default function SchedulingWorkspace() {
         window.history.replaceState(null, '', `#${t}`);
     };
 
+    // Staff, for picking who sees every roster.
+    useEffect(() => {
+        let alive = true;
+        void fetchAllStaffPayload({ credentials: 'include' }).then(({ ok, data }) => {
+            if (!alive || !ok) return;
+            const list = listOf(data, ['items']).map(personFromStaff).filter((p): p is Person => !!p);
+            setPeople(list.sort((a, b) => a.name.localeCompare(b.name)));
+        }).catch(() => {});
+        return () => { alive = false; };
+    }, []);
+
     const current = TABS.find(t => t.id === tab)!;
 
     const body = () => {
@@ -89,7 +109,7 @@ export default function SchedulingWorkspace() {
             case 'locations': return <FacilityGeofence embedded />;
             case 'clock-rules': return <ClockRulesTab onNotify={notify} onOpenLocations={() => go('locations')} />;
             case 'shift-types': return <ShiftTypesTab onNotify={notify} />;
-            case 'leave-year': return <LeaveYearTab onNotify={notify} />;
+            case 'visibility': return <RosterVisibilityTab people={people} onNotify={notify} />;
         }
     };
 
