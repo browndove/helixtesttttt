@@ -241,8 +241,13 @@ function createdId(raw: unknown, kind: 'block' | 'floor'): string {
 
 function locationFromUnit(
     unit: Pick<UnitItem, 'block_id' | 'block_name' | 'floor_id' | 'floor_name'>,
-    blocks: Block[],
+    allBlocks: Block[],
 ): { building: string; floor: string } {
+    // "Unassigned" isn't offered as a building, so a unit there starts with no building chosen.
+    const blocks = allBlocks.filter(block => block.name.trim().toLowerCase() !== 'unassigned');
+    if (unit.block_id && allBlocks.some(block => block.id === unit.block_id && !blocks.includes(block))) {
+        return { building: '', floor: '' };
+    }
     if (unit.floor_id) {
         for (const block of blocks) {
             const floor = block.floors.find(item => item.id === unit.floor_id);
@@ -255,14 +260,17 @@ function locationFromUnit(
     }
     if (unit.block_id) {
         const block = blocks.find(item => item.id === unit.block_id);
-        return { building: block?.id || unit.block_id, floor: unit.floor_name || '' };
+        // Never put the raw id in the field: it would show as the building's name and, on save,
+        // create a building called that id. Fall back to the saved name until the list loads.
+        if (block) return { building: block.id, floor: unit.floor_name || '' };
     }
     const blockName = (unit.block_name || '').trim().toLowerCase();
     if (blockName) {
         const block = blocks.find(item => item.name.trim().toLowerCase() === blockName);
         if (block) return { building: block.id, floor: unit.floor_name || '' };
     }
-    return { building: unit.block_name || '', floor: unit.floor_name || '' };
+    const name = (unit.block_name || '').trim();
+    return { building: name.toLowerCase() === 'unassigned' ? '' : name, floor: unit.floor_name || '' };
 }
 
 function floorSelectOptions(building: Block | null | undefined, currentFloor: string) {
@@ -702,7 +710,11 @@ export default function DepartmentsManagement() {
         const unit = unitsRef.current.find(u => u.id === editingUnit);
         if (!unit) return;
         const loc = locationFromUnit(unit, layoutBlocks);
-        if (loc.building) setUnitDetailBuilding(prev => prev || loc.building);
+        if (loc.building) {
+            setUnitDetailBuilding(prev => (
+                !prev || prev.trim().toLowerCase() === (unit.block_name || '').trim().toLowerCase() ? loc.building : prev
+            ));
+        }
         if (loc.floor) setUnitDetailFloor(prev => prev || loc.floor);
     }, [editingUnit, layoutBlocks]);
 
