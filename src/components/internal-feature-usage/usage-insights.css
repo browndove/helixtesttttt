@@ -599,3 +599,95 @@
 .ui-also__corner {
   width: 1%;
 }
+
+/* Headline cards at the top of Who uses what */
+.ui-heads {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 0;
+  border-top: 1px solid var(--fx-line-soft);
+  border-bottom: 1px solid var(--fx-line-soft);
+}
+
+.ui-heads > div {
+  padding: 10px 14px;
+  border-left: 1px solid var(--fx-line-soft);
+  min-width: 0;
+}
+
+.ui-heads > div:first-child {
+  border-left: none;
+}
+
+.ui-heads dt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--fx-ink-2);
+}
+
+.ui-heads dd {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--fx-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-heads dd small {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--fx-ink-3);
+}
+
+@media (max-width: 900px) {
+  .ui-heads {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ui-heads > div:nth-child(odd) {
+    border-left: none;
+  }
+
+  .ui-heads > div:nth-child(n + 3) {
+    border-top: 1px solid var(--fx-line-soft);
+  }
+}
+
+/* Breadth bands as bars: a few wide columns */
+.ui-hist--bands {
+  gap: 12px;
+}
+
+.ui-hist--bands .ui-hist__col {
+  outline: none;
+  cursor: default;
+}
+
+.ui-hist--bands .ui-hist__plot {
+  padding: 0 8px;
+}
+
+.ui-hist--bands .ui-hist__bar {
+  border-radius: 4px 4px 0 0;
+}
+
+.ui-hist--bands .ui-hist__col:hover .ui-hist__bar,
+.ui-hist--bands .ui-hist__col:focus-visible .ui-hist__bar {
+  filter: brightness(0.9);
+}
+
+.ui-hist__value small {
+  display: block;
+  font-size: 10px;
+  color: var(--fx-ink-3);
+}
+
+/* Diagonal of the also-uses grid: the feature's own users, 100% */
+.ui-also__cell.is-self {
+  background: var(--fx-fill-soft);
+  color: var(--fx-ink-3);
+  font-style: italic;
+}

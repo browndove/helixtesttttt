@@ -112,6 +112,16 @@ export function WhoUsesWhatPanel({ overlap, colorFor }: { overlap: FeatureOverla
     const hasAlsoUses = reach.some(f => f.also_uses.length > 0);
     const alsoPct = useMemo(() => new Map(reach.map(f => [f.id, new Map(f.also_uses.map(a => [a.id, a]))])), [reach]);
     const breadthTotal = overlap.breadth.reduce((sum, b) => sum + b.users, 0);
+    const maxBreadth = Math.max(1, ...overlap.breadth.map(b => b.users));
+
+    const dash = '–';
+    const headline: Array<{ label: string; value: string; sub?: string; info: string }> = [
+        { label: 'People using features', value: fmtInt(total), info: 'Different people who used at least one Helix feature in this period. Each person counts once.' },
+        { label: 'Using 2 or more', value: fmtPct(overlap.multi_feature_pct), sub: people(overlap.multi_feature_users), info: 'People who used two or more different features, as a share of everyone who used one.' },
+        { label: 'Features per person', value: overlap.median_features_per_user === null ? dash : fmtNum(overlap.median_features_per_user), sub: 'median', info: 'Different features used by the middle person. Half used this many or fewer.' },
+        { label: 'Opens per person', value: overlap.median_opens_per_user === null ? dash : fmtNum(overlap.median_opens_per_user), sub: 'median', info: 'Feature opens by the middle person. One heavy user doesn’t move it. For Ask Nexa, each question counts as an open.' },
+        { label: 'Opens per person', value: overlap.opens_per_user === null ? dash : fmtNum(overlap.opens_per_user), sub: 'average', info: 'All feature opens divided by the people who used a feature. A few heavy users pull this up.' },
+    ];
 
     return (
         <section className="fx-panel fx-span-12 ui-who" aria-label="Who uses what" onMouseLeave={() => setTip(null)}>
@@ -121,26 +131,20 @@ export function WhoUsesWhatPanel({ overlap, colorFor }: { overlap: FeatureOverla
                         Who uses what
                         <InfoTooltip text="Counts different people, across all features at once. Feature user counts can’t be added up, because the same person can use several features." />
                     </h2>
-                    <p>
-                        <b>{people(total)}</b> used Helix features.{' '}
-                        {total > 0 && (
-                            <>
-                                <b>{fmtInt(overlap.multi_feature_users)}</b> of them ({fmtPct(overlap.multi_feature_pct)}) used more than one
-                                {overlap.median_features_per_user !== null
-                                    ? <>, typically <b>{fmtNum(overlap.median_features_per_user)}</b> features{overlap.avg_features_per_user > 0 && <> ({fmtNum(overlap.avg_features_per_user)} on average)</>}</>
-                                    : overlap.avg_features_per_user > 0 && <>, {fmtNum(overlap.avg_features_per_user)} features each on average</>}.
-                                {overlap.opens !== null && (
-                                    <>
-                                        {' '}<b>{fmtInt(overlap.opens)}</b> opens in all
-                                        {overlap.median_opens_per_user !== null && <>, typically <b>{fmtNum(overlap.median_opens_per_user)}</b> per person</>}
-                                        {overlap.opens_per_user !== null && <> ({fmtNum(overlap.opens_per_user)} on average)</>}.
-                                    </>
-                                )}
-                            </>
-                        )}
-                    </p>
+                    <p>How many people used Helix features, and how many different ones each person used.</p>
                 </div>
             </header>
+
+            {total > 0 && (
+                <dl className="ui-heads">
+                    {headline.map(h => (
+                        <div key={h.label}>
+                            <dt>{h.label}<InfoTooltip text={h.info} /></dt>
+                            <dd>{h.value}{h.sub && <small>{h.sub}</small>}</dd>
+                        </div>
+                    ))}
+                </dl>
+            )}
 
             {total === 0 ? (
                 <div className="fx-panel__body"><p className="fx-empty">No one used a feature in this period.</p></div>
@@ -199,40 +203,61 @@ export function WhoUsesWhatPanel({ overlap, colorFor }: { overlap: FeatureOverla
                         </ul>
                     </div>
 
-                    {/* 4. Features per person */}
-                    {perUser.length > 0 && (
+                    {/* 4. Features per person: breadth bands */}
+                    {(breadthTotal > 0 || perUser.length > 0) && (
                         <div className="ui-who__block ui-who__perperson">
                             <div className="ui-who__block-head">
-                                <h3>Features per person</h3>
+                                <h3>How many features people use</h3>
                             </div>
-                            {breadthTotal > 0 && (
-                                <dl className="ui-breadth">
-                                    {overlap.breadth.map(b => (
-                                        <div key={b.label}>
-                                            <dt>{b.label} feature{b.max === 1 ? '' : 's'}</dt>
-                                            <dd>{fmtInt(b.users)}<small>{fmtPct(b.pct)}</small></dd>
-                                        </div>
-                                    ))}
-                                </dl>
-                            )}
-                            <p className="ui-overlap__hint">How many different features each person used.</p>
-                            <div className="ui-hist" role="list" style={{ ['--ui-hist-n' as string]: perUser.length }}>
-                                {perUser.map(row => (
-                                    <div
-                                        key={row.features}
-                                        className="ui-hist__col"
-                                        role="listitem"
-                                        title={`${people(row.users)} used ${row.features} feature${row.features === 1 ? '' : 's'}`}
-                                    >
-                                        <span className="ui-hist__plot">
-                                            <span className="ui-hist__value">{row.users > 0 ? fmtInt(row.users) : ''}</span>
-                                            <span className={clsx('ui-hist__bar', row.users === 0 && 'is-zero')} style={{ height: `${(row.users / maxPerUser) * 100}%` }} />
-                                        </span>
-                                        <span className="ui-hist__label">{row.features}</span>
+                            {breadthTotal > 0 ? (
+                                <>
+                                    <div className="ui-hist ui-hist--bands" role="list" style={{ ['--ui-hist-n' as string]: overlap.breadth.length }}>
+                                        {overlap.breadth.map(b => {
+                                            const name = `${b.label} feature${b.max === 1 ? '' : 's'}`;
+                                            const rows: Array<[string, string]> = [['Used', name], ['People', `${fmtInt(b.users)} (${fmtPct(b.pct)})`]];
+                                            return (
+                                                <div
+                                                    key={b.label}
+                                                    className="ui-hist__col"
+                                                    role="listitem"
+                                                    tabIndex={0}
+                                                    aria-label={`${people(b.users)} (${fmtPct(b.pct)}) used ${name}`}
+                                                    onMouseEnter={e => showTip(e.currentTarget.querySelector('.ui-hist__bar') as HTMLElement || e.currentTarget, rows)}
+                                                    onFocus={e => showTip(e.currentTarget, rows)}
+                                                    onBlur={() => setTip(null)}
+                                                >
+                                                    <span className="ui-hist__plot">
+                                                        <span className="ui-hist__value">{fmtInt(b.users)}<small>{fmtPct(b.pct)}</small></span>
+                                                        <span className={clsx('ui-hist__bar', b.users === 0 && 'is-zero')} style={{ height: `${(b.users / maxBreadth) * 100}%` }} />
+                                                    </span>
+                                                    <span className="ui-hist__label">{b.label}</span>
+                                                </div>
+                                            );
+                                        })}
                                     </div>
-                                ))}
-                            </div>
-                            <p className="ui-hist__axis">Features used</p>
+                                    <p className="ui-hist__axis">Different features used</p>
+                                </>
+                            ) : (
+                                <>
+                                    <div className="ui-hist" role="list" style={{ ['--ui-hist-n' as string]: perUser.length }}>
+                                        {perUser.map(row => (
+                                            <div
+                                                key={row.features}
+                                                className="ui-hist__col"
+                                                role="listitem"
+                                                title={`${people(row.users)} used ${row.features} feature${row.features === 1 ? '' : 's'}`}
+                                            >
+                                                <span className="ui-hist__plot">
+                                                    <span className="ui-hist__value">{row.users > 0 ? fmtInt(row.users) : ''}</span>
+                                                    <span className={clsx('ui-hist__bar', row.users === 0 && 'is-zero')} style={{ height: `${(row.users / maxPerUser) * 100}%` }} />
+                                                </span>
+                                                <span className="ui-hist__label">{row.features}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                    <p className="ui-hist__axis">Features used</p>
+                                </>
+                            )}
                         </div>
                     )}
 
@@ -377,26 +402,29 @@ export function WhoUsesWhatPanel({ overlap, colorFor }: { overlap: FeatureOverla
                                             <small>{fmtInt(row.users)}</small>
                                         </th>
                                         {reach.map(col => {
-                                            if (col.id === row.id) return <td key={col.id} className="ui-also__self" aria-label="Same feature" />;
-                                            const pair = alsoPct.get(row.id)?.get(col.id);
-                                            const pct = pair?.pct ?? 0;
-                                            const n = pair?.users ?? 0;
-                                            const rows: Array<[string, string]> = [
-                                                ['Of', `${people(row.users)} using ${row.label}`],
-                                                ['Also use ' + col.label, `${fmtInt(n)} (${fmtPct(pct)})`],
-                                            ];
+                                            // also_uses never lists a feature with itself: the diagonal is all of its users.
+                                            const self = col.id === row.id;
+                                            const pair = self ? null : alsoPct.get(row.id)?.get(col.id);
+                                            const pct = self ? 100 : pair?.pct ?? 0;
+                                            const n = self ? row.users : pair?.users ?? 0;
+                                            const rows: Array<[string, string]> = self
+                                                ? [['Feature', row.label], ['People', `${fmtInt(n)} (100%)`]]
+                                                : [
+                                                    ['Of', `${people(row.users)} using ${row.label}`],
+                                                    ['Also use ' + col.label, `${fmtInt(n)} (${fmtPct(pct)})`],
+                                                ];
                                             return (
                                                 <td
                                                     key={col.id}
-                                                    className={clsx('ui-also__cell', pct >= 55 && 'is-dark', n === 0 && 'is-zero')}
+                                                    className={clsx('ui-also__cell', pct >= 55 && 'is-dark', n === 0 && 'is-zero', self && 'is-self')}
                                                     style={{ ['--ui-also' as string]: (pct / 100).toFixed(3) }}
                                                     tabIndex={0}
-                                                    aria-label={`Of ${people(row.users)} using ${row.label}, ${fmtInt(n)} (${fmtPct(pct)}) also use ${col.label}`}
+                                                    aria-label={self ? `${row.label}: ${people(n)}, 100%` : `Of ${people(row.users)} using ${row.label}, ${fmtInt(n)} (${fmtPct(pct)}) also use ${col.label}`}
                                                     onMouseEnter={e => showTip(e.currentTarget, rows)}
                                                     onFocus={e => showTip(e.currentTarget, rows)}
                                                     onBlur={() => setTip(null)}
                                                 >
-                                                    {n > 0 ? fmtPct(pct) : ''}
+                                                    {fmtPct(pct)}
                                                 </td>
                                             );
                                         })}

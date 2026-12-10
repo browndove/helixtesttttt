@@ -638,19 +638,8 @@ export default function FeatureUsageReport({
                     </section>
                 </div>
 
-                {overlap ? (
-                    <WhoUsesWhatPanel overlap={overlap} colorFor={colorFor} />
-                ) : (
-                    <section className="fx-panel fx-span-12">
-                        <header className="fx-panel__head">
-                            <div className="fx-panel__titles">
-                                <h2>Who uses what</h2>
-                                <p>Not available for this period.</p>
-                            </div>
-                        </header>
-                        <div className="fx-panel__body" />
-                    </section>
-                )}
+                {/* Only on backends that send feature_overlap (staging now, prod from the next backend release). */}
+                {overlap && <WhoUsesWhatPanel overlap={overlap} colorFor={colorFor} />}
             </div>
         </div>
     );
