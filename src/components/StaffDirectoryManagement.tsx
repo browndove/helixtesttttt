@@ -1,5 +1,6 @@
 'use client';
 
+import { apiErrorMessage } from '@/lib/directory-reports';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import TopBar from '@/components/TopBar';
@@ -112,8 +113,10 @@ type StaffMember = {
     /** How the person entered the facility directory. */
     source?: 'admin_created' | 'directory' | 'self_join';
     patient_access: boolean;
-    /** When true, this staff member can manage schedules. */
+    /** When true, this staff member can manage schedules: their own flag, or admin access here. */
     is_scheduler: boolean;
+    /** Their own scheduler flag, which the switch sets; undefined when the backend doesn't send it. */
+    can_manage_schedule?: boolean;
     role: 'staff' | 'admin';
     phone?: string;
     dob?: string;
@@ -513,6 +516,7 @@ function parseStaffList(raw: unknown): StaffMember[] {
                 source,
                 patient_access: Boolean(r.patient_access ?? r.can_access_patients ?? false),
                 is_scheduler: Boolean(r.is_scheduler ?? r.scheduler ?? r.can_schedule ?? false),
+                can_manage_schedule: typeof r.can_manage_schedule === 'boolean' ? r.can_manage_schedule : undefined,
                 role: String(r.system_role || r.role || 'staff').toLowerCase().includes('admin') ? 'admin' as const : 'staff' as const,
                 phone: pickStaffPhone(r),
                 dob: String(r.dob || '').trim(),
@@ -2155,6 +2159,13 @@ export default function StaffDirectoryManagement() {
         })();
         return () => { canceled = true; };
     }, [selectedDetailId, editingSelected]);
+    const [savingSchedulerId, setSavingSchedulerId] = useState<string | null>(null);
+    // The backend counts people with admin access here as schedulers whatever their own flag says,
+    // so when their own flag is off there is nothing left for the switch to turn off. The system role
+    // alone doesn't prove it; it only decides for backends that don't send can_manage_schedule.
+    const schedulerAlwaysOn = Boolean(selected?.is_scheduler)
+        && (selected?.can_manage_schedule === undefined ? selected?.role === 'admin' : !selected.can_manage_schedule);
+
     /** undefined while loading, null if it couldn't load. */
     const selectedDetail = selectedDetailState && selectedDetailState.id === selectedDetailId ? selectedDetailState.data : undefined;
 
@@ -2497,32 +2508,59 @@ export default function StaffDirectoryManagement() {
         }
     };
 
+    /** Re-read who can schedule from the backend; null when it can't be read. */
+    const refreshSchedulerAccess = async (id: string) => {
+        try {
+            const res = await fetch(staffUrl(`/api/proxy/staff/${id}`), { credentials: 'include' });
+            if (!res.ok) return null;
+            const raw = asRecord(await res.json());
+            const rec = asRecord(raw?.data) || raw;
+            if (typeof rec?.is_scheduler !== 'boolean') return null;
+            const access = {
+                is_scheduler: rec.is_scheduler,
+                can_manage_schedule: typeof rec.can_manage_schedule === 'boolean' ? rec.can_manage_schedule : undefined,
+            };
+            setStaff(prev => prev.map(s => s.id === id ? { ...s, ...access } : s));
+            setSelected(prev => prev && prev.id === id ? { ...prev, ...access } : prev);
+            return access;
+        } catch {
+            return null;
+        }
+    };
+
     const toggleScheduler = async (id: string, current: boolean) => {
+        if (savingSchedulerId) return;
         const newVal = !current;
         const member = staff.find(s => s.id === id);
-        setStaff(prev => prev.map(s => s.id === id ? { ...s, is_scheduler: newVal } : s));
-        setSelected(prev => prev && prev.id === id ? { ...prev, is_scheduler: newVal } : prev);
-        showToast(
-            newVal
-                ? `${member?.first_name} ${member?.last_name} can now schedule`
-                : `Scheduler access removed for ${member?.first_name} ${member?.last_name}`,
-            'success',
-        );
+        const name = `${member?.first_name ?? ''} ${member?.last_name ?? ''}`.trim() || 'this person';
+        setSavingSchedulerId(id);
         try {
             const res = await fetch(staffUrl(`/api/proxy/staff/${id}`), {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ is_scheduler: newVal }),
+                body: JSON.stringify({ can_manage_schedule: newVal }),
             });
             if (!res.ok) {
-                setStaff(prev => prev.map(s => s.id === id ? { ...s, is_scheduler: current } : s));
-                setSelected(prev => prev && prev.id === id ? { ...prev, is_scheduler: current } : prev);
-                showToast('Failed to update scheduler access', 'error');
+                // The backend refuses some changes (409); show its reason, not just that it failed.
+                const data: unknown = await res.json().catch(() => null);
+                showToast(apiErrorMessage(data, 'Failed to update scheduler access'), 'error');
+                return;
+            }
+            // A 200 doesn't prove the change was kept, so read it back before saying so.
+            const access = await refreshSchedulerAccess(id);
+            if (!access) {
+                showToast('Saved, but couldn’t confirm it. Refresh to check scheduler access.', 'error');
+            } else if (access.is_scheduler === newVal) {
+                showToast(newVal ? `${name} can now schedule` : `Scheduler access removed for ${name}`, 'success');
+            } else {
+                showToast(newVal
+                    ? `Scheduler access for ${name} wasn’t saved`
+                    : `${name} can still schedule because of their admin access`, 'error');
             }
         } catch {
-            setStaff(prev => prev.map(s => s.id === id ? { ...s, is_scheduler: current } : s));
-            setSelected(prev => prev && prev.id === id ? { ...prev, is_scheduler: current } : prev);
             showToast('Failed to update scheduler access', 'error');
+        } finally {
+            setSavingSchedulerId(null);
         }
     };
 
@@ -2542,7 +2580,10 @@ export default function StaffDirectoryManagement() {
                 setStaff(prev => prev.map(s => s.id === id ? { ...s, role: oldRole } : s));
                 setSelected(prev => prev && prev.id === id ? { ...prev, role: oldRole } : prev);
                 showToast('Failed to assign role', 'error');
+                return;
             }
+            // Admin access decides who can schedule, so the role change may have changed it.
+            await refreshSchedulerAccess(id);
         } catch {
             setStaff(prev => prev.map(s => s.id === id ? { ...s, role: oldRole } : s));
             setSelected(prev => prev && prev.id === id ? { ...prev, role: oldRole } : prev);
@@ -4030,21 +4071,25 @@ export default function StaffDirectoryManagement() {
                                             <div className="sdp-access__text">
                                                 <div className="sdp-access__title">Scheduler</div>
                                                 <div className="sdp-access__sub">
-                                                    {selected.role === 'admin'
-                                                        ? 'Admins can always manage schedules'
+                                                    {schedulerAlwaysOn
+                                                        ? 'Their admin access lets them manage schedules'
                                                         : selected.is_scheduler ? 'Can create and manage schedules' : 'Can’t manage schedules'}
                                                 </div>
                                             </div>
-                                            <button
-                                                type="button"
-                                                role="switch"
-                                                aria-checked={selected.role === 'admin' || selected.is_scheduler}
-                                                aria-label="Scheduler access"
-                                                className="sdp-switch"
-                                                disabled={selected.role === 'admin'}
-                                                title={selected.role === 'admin' ? 'Change their system role to Staff to turn this off' : undefined}
-                                                onClick={() => toggleScheduler(selected.id, selected.is_scheduler)}
-                                            />
+                                            {schedulerAlwaysOn ? (
+                                                <span className="sdp-always-on">Always on for admins</span>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    role="switch"
+                                                    aria-checked={selected.is_scheduler}
+                                                    aria-label="Scheduler access"
+                                                    aria-busy={savingSchedulerId === selected.id}
+                                                    className="sdp-switch"
+                                                    disabled={savingSchedulerId !== null}
+                                                    onClick={() => toggleScheduler(selected.id, selected.is_scheduler)}
+                                                />
+                                            )}
                                         </div>
                                         <div className="sdp-access">
                                             <div className="sdp-access__text">

@@ -99,6 +99,7 @@
 .sdp-switch[aria-checked='true'] { background: var(--helix-primary, #1e3a5f); }
 .sdp-switch[aria-checked='true']::after { transform: translateX(16px); }
 .sdp-switch:disabled { opacity: 0.5; cursor: default; }
+.sdp-always-on { flex-shrink: 0; padding: 3px 8px; border-radius: 6px; background: #f2f4f7; color: #475467; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .sdp-segment { display: inline-flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: 8px; background: #f2f4f7; }
 .sdp-segment button {
     height: 26px; padding: 0 12px; border: none; border-radius: 6px; background: transparent;
