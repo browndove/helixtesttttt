@@ -29,6 +29,8 @@ export type CareUnit = {
      * Missing / omitted on create defaults to true on the API.
      */
     has_inpatient_beds: boolean;
+    /** beds / roster_only = Primary Work Stations; other = Other Departments. Missing on older backends. */
+    workstation_type?: 'beds' | 'roster_only' | 'other';
     patient_count?: number;
     room_count: number;
     /** Total mapped beds (API `total`). */
@@ -145,6 +147,9 @@ export function parseCareUnit(raw: unknown): CareUnit | null {
         ...(type ? { type } : {}),
         ...(facilityId ? { facility_id: facilityId } : {}),
         has_inpatient_beds: hasInpatientBeds,
+        ...(rec.workstation_type === 'beds' || rec.workstation_type === 'roster_only' || rec.workstation_type === 'other'
+            ? { workstation_type: rec.workstation_type }
+            : {}),
         ...(Number.isFinite(patientCount) ? { patient_count: patientCount } : {}),
         room_count: roomCount,
         bed_count: bedCount || rooms.reduce((sum, room) => sum + room.bed_count, 0),

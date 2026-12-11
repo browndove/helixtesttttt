@@ -19,6 +19,7 @@ import './departments/add-unit.css';
 import './departments/department-units.css';
 import { fetchAllStaffPayload, STAFF_CACHE_LIST_KEY } from '@/lib/fetch-all-staff';
 import { parseStaffWorkstations } from '@/lib/staff-workstations';
+import MoveWorkstationDialog, { type MoveResult, type MoveTarget } from './departments/MoveWorkstationDialog';
 import { FACILITY_PRODUCT_EVENT, readCachedFacilityProduct, type FacilityProduct } from '@/lib/facility-product';
 import {
     GENDER_RESTRICTIONS,
@@ -158,7 +159,25 @@ type Department = {
     wards: WardItem[];
     /** Staff in this department, when the API sends it. */
     member_count?: number;
+    /** beds / roster_only = a primary workstation; other = Other Departments. Missing on older backends. */
+    workstation_type?: 'beds' | 'roster_only' | 'other';
+    /** Set when the department itself is a workstation (it is then listed with the units). */
+    workstation_id?: string;
 };
+
+/** Row ⋯ menus: width matches .du-menu; height is the tallest (with hints and divider), for flipping up. */
+const ROW_MENU_WIDTH = 260;
+const ROW_MENU_HEIGHT = 150;
+
+/** Staff count as a pill in the tables; a dash while it's unknown. */
+function staffPill(count: number | null | undefined) {
+    if (typeof count !== 'number') return <span className="du-muted">—</span>;
+    return (
+        <span className={`du-staff${count === 0 ? ' is-zero' : ''}`} title={`${count} staff`}>
+            {count.toLocaleString()}
+        </span>
+    );
+}
 
 /** A building typed in (not picked from the list) is kept to this many characters. */
 const BUILDING_NAME_MAX_LENGTH = 50;
@@ -316,6 +335,10 @@ function normalizeDepartment(raw: Partial<Department> & Record<string, unknown>)
         floors,
         wards: Array.isArray(raw.wards) ? raw.wards : [],
         ...(typeof raw.member_count === 'number' ? { member_count: raw.member_count } : {}),
+        ...(raw.workstation_type === 'beds' || raw.workstation_type === 'roster_only' || raw.workstation_type === 'other'
+            ? { workstation_type: raw.workstation_type }
+            : {}),
+        ...(typeof raw.workstation_id === 'string' && raw.workstation_id ? { workstation_id: raw.workstation_id } : {}),
     };
 }
 
@@ -377,6 +400,8 @@ export default function DepartmentsManagement() {
     const [savingDeptDetails, setSavingDeptDetails] = useState(false);
     const [detailLoading, setDetailLoading] = useState(false);
     const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+    /** Moving between Primary Work Stations and Other Departments (backends with workstation_type). */
+    const [moveTarget, setMoveTarget] = useState<MoveTarget | null>(null);
     const departmentsRef = useRef(departments);
     departmentsRef.current = departments;
     const unitsRef = useRef(units);
@@ -387,11 +412,33 @@ export default function DepartmentsManagement() {
         setTimeout(() => setToast(null), 2500);
     }, []);
 
-    const unitNameKeys = useMemo(() => new Set(units.map(u => nameKey(u.name))), [units]);
-    /** Departments not already listed under Primary Work Stations (same name as a unit). */
+    // Newer backends tag each unit and department with workstation_type; older ones don't, and
+    // then the old rules apply (every unit is primary; a department matching a unit is hidden).
+    const hasWorkstationTypes = useMemo(
+        () => units.some(u => u.workstation_type) || departments.some(d => d.workstation_type),
+        [units, departments],
+    );
+    const primaryUnits = useMemo(
+        () => (hasWorkstationTypes ? units.filter(u => u.workstation_type !== 'other') : units),
+        [units, hasWorkstationTypes],
+    );
+    /** Units/wards moved to Other Departments: they stay units, with no roster. */
+    const otherUnits = useMemo(
+        () => (hasWorkstationTypes ? units.filter(u => u.workstation_type === 'other') : []),
+        [units, hasWorkstationTypes],
+    );
+    const unitNameKeys = useMemo(() => new Set(primaryUnits.map(u => nameKey(u.name))), [primaryUnits]);
+    const unitIds = useMemo(() => new Set(units.map(u => u.id)), [units]);
+    /** Departments that aren't workstations (and, on older backends, don't share a unit's name). */
     const otherDepartments = useMemo(
-        () => departments.filter(d => !unitNameKeys.has(nameKey(d.name))),
-        [departments, unitNameKeys],
+        () => departments.filter(d => {
+            if (d.workstation_type === 'other') return true;
+            // A department that is a workstation is listed with the units. If GET /units leaves its
+            // workstation out (a beds unit with no floor), keep it here rather than lose it.
+            if (d.workstation_id && unitIds.has(d.workstation_id)) return false;
+            return !unitNameKeys.has(nameKey(d.name));
+        }),
+        [departments, unitNameKeys, unitIds],
     );
     const filteredDepartments = useMemo(() => {
         const query = deptSearch.toLowerCase().trim();
@@ -400,21 +447,27 @@ export default function DepartmentsManagement() {
             d.name.toLowerCase().includes(query),
         );
     }, [otherDepartments, deptSearch]);
+    const filteredOtherUnits = useMemo(() => {
+        const query = deptSearch.toLowerCase().trim();
+        return query ? otherUnits.filter(u => u.name.toLowerCase().includes(query)) : otherUnits;
+    }, [otherUnits, deptSearch]);
+    const otherTotal = otherDepartments.length + otherUnits.length;
+    const otherShown = filteredDepartments.length + filteredOtherUnits.length;
 
     const filteredUnits = useMemo(() => {
         const q = unitsSearch.toLowerCase().trim();
-        return units.filter(u => {
+        return primaryUnits.filter(u => {
             if (q && !u.name.toLowerCase().includes(q) && !optionalFromApi(u.code).toLowerCase().includes(q)) return false;
             if (unitTypeFilter === 'beds' && u.has_inpatient_beds === false) return false;
             if (unitTypeFilter === 'workstation' && u.has_inpatient_beds !== false) return false;
             if (unitBuildingFilter !== 'all' && unitBuildingName(u, layoutBlocks) !== unitBuildingFilter) return false;
             return true;
         });
-    }, [units, unitsSearch, unitTypeFilter, unitBuildingFilter, layoutBlocks]);
-    const bedUnitCount = useMemo(() => units.filter(u => u.has_inpatient_beds !== false).length, [units]);
+    }, [primaryUnits, unitsSearch, unitTypeFilter, unitBuildingFilter, layoutBlocks]);
+    const bedUnitCount = useMemo(() => primaryUnits.filter(u => u.has_inpatient_beds !== false).length, [primaryUnits]);
     const unitBuildingOptions = useMemo(() => {
         const names = new Set<string>();
-        for (const u of units) {
+        for (const u of primaryUnits) {
             const name = unitBuildingName(u, layoutBlocks);
             if (name) names.add(name);
         }
@@ -423,7 +476,7 @@ export default function DepartmentsManagement() {
             { label: 'All buildings', value: 'all' },
             ...[...names].sort((a, b) => a.localeCompare(b)).map(name => ({ label: name, value: name })),
         ];
-    }, [units, layoutBlocks, unitBuildingFilter]);
+    }, [primaryUnits, layoutBlocks, unitBuildingFilter]);
     const unitFiltersActive = Boolean(unitsSearch.trim()) || unitTypeFilter !== 'all' || unitBuildingFilter !== 'all';
     const clearUnitFilters = () => {
         setUnitsSearch('');
@@ -442,7 +495,11 @@ export default function DepartmentsManagement() {
         setRowMenu(null);
         setShowAddUnit(false);
         setEditingUnit(unitId);
+        setActiveTab('units');
     };
+
+    // A menu from one section shouldn't stay open over the other.
+    useEffect(() => { setRowMenu(null); }, [activeTab]);
 
     // Row menu is position: fixed, so close it whenever its anchor could move.
     useEffect(() => {
@@ -490,16 +547,16 @@ export default function DepartmentsManagement() {
     }, []);
     const unitsPerDept = useMemo(() => {
         const counts = new Map<string, number>();
-        for (const u of units) {
+        for (const u of primaryUnits) {
             const id = String(u.department_id || '');
             if (id) counts.set(id, (counts.get(id) || 0) + 1);
         }
         return counts;
-    }, [units]);
+    }, [primaryUnits]);
     const selectedDepartmentUnits = useMemo(() => {
         if (!editingDept) return [];
-        return units.filter(u => String(u.department_id || '') === editingDept);
-    }, [units, editingDept]);
+        return primaryUnits.filter(u => String(u.department_id || '') === editingDept);
+    }, [primaryUnits, editingDept]);
     const loadLayoutBlocks = useCallback(async (): Promise<Block[]> => {
         try {
             const url = await appendFacilityIdForProxy(`${API_ENDPOINTS.BLOCKS}?depth=full`);
@@ -764,6 +821,42 @@ export default function DepartmentsManagement() {
     };
 
     /** Opens the add form for an Other Departments entry, keeping its name, to make it a workstation. */
+    /** Move a unit to the other section. Older backends: the old delete-and-recreate move to Other. */
+    const moveUnit = (unit: UnitItem) => {
+        setRowMenu(null);
+        if (!hasWorkstationTypes) {
+            setPendingDelete({ kind: 'move-to-other', id: unit.id, label: unit.name });
+            return;
+        }
+        setMoveTarget({
+            kind: 'unit',
+            id: unit.id,
+            name: unit.name,
+            to: unit.workstation_type === 'other' ? 'primary' : 'other',
+            hasBeds: unit.bed_count > 0,
+        });
+    };
+
+    const moveDeptToPrimary = (dept: Department) => {
+        setRowMenu(null);
+        if (!hasWorkstationTypes) {
+            startMoveToPrimary(dept);
+            return;
+        }
+        setMoveTarget({ kind: 'dept', id: dept.id, name: dept.name, to: 'primary' });
+    };
+
+    const handleMoved = async ({ target, type, rosterDeleted }: MoveResult) => {
+        setMoveTarget(null);
+        const shifts = rosterDeleted?.shifts || 0;
+        showToast(type === 'other'
+            ? `${target.name} moved to Other Departments${shifts > 0 ? `; ${shifts.toLocaleString()} shift${shifts === 1 ? '' : 's'} deleted` : ''}`
+            : `${target.name} moved to Primary Work Stations`);
+        if (type === 'other') setEditingUnit(null);
+        setActiveTab(type === 'other' ? 'departments' : 'units');
+        await fetchData();
+    };
+
     const startMoveToPrimary = (dept: Department) => {
         resetNewUnitForm();
         setNewUnitName(dept.name);
@@ -901,7 +994,11 @@ export default function DepartmentsManagement() {
             const res = await fetch('/api/proxy/departments', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, description, facility_id: hospitalId || '' }),
+                // New departments default to a roster_only workstation; this one is an Other department.
+                body: JSON.stringify({
+                    name, description, facility_id: hospitalId || '',
+                    ...(hasWorkstationTypes ? { workstation_type: 'other' } : {}),
+                }),
             });
             const raw = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(apiError(raw, 'Failed to add department'));
@@ -1487,7 +1584,7 @@ export default function DepartmentsManagement() {
                                 <span className="du-rail__label">Primary Work Stations</span>
                                 <span className="du-rail__hint">Units, wards, departments</span>
                             </span>
-                            <span className="du-rail__count">{unitsLoaded || units.length > 0 ? units.length : ''}</span>
+                            <span className="du-rail__count">{unitsLoaded || primaryUnits.length > 0 ? primaryUnits.length : ''}</span>
                         </button>
                         <button
                             type="button"
@@ -1499,7 +1596,7 @@ export default function DepartmentsManagement() {
                                 <span className="du-rail__label">Other Departments</span>
                                 <span className="du-rail__hint">Department list and details</span>
                             </span>
-                            <span className="du-rail__count">{otherDepartments.length}</span>
+                            <span className="du-rail__count">{otherTotal}</span>
                         </button>
                     </nav>
 
@@ -1913,10 +2010,10 @@ export default function DepartmentsManagement() {
                                             <button
                                                 type="button"
                                                 className="btn btn-secondary btn-sm"
-                                                onClick={() => setPendingDelete({ kind: 'move-to-other', id: editUnit.id, label: editUnit.name })}
+                                                onClick={() => moveUnit(editUnit)}
                                             >
                                                 <span className="material-icons-round" style={{ fontSize: 14 }}>drive_file_move</span>
-                                                Move to Other Departments
+                                                {editUnit.workstation_type === 'other' ? 'Move to Primary Work Stations' : 'Move to Other Departments'}
                                             </button>
                                             <button
                                                 type="button"
@@ -2281,7 +2378,7 @@ export default function DepartmentsManagement() {
                                     <h2 className="du-card__title" id="du-units-title">Units and workstations</h2>
                                     <p className="du-card__count">
                                         {unitsLoaded || units.length > 0 ? (
-                                            <><strong>{units.length} total</strong>: {bedUnitCount} with beds, {units.length - bedUnitCount} workstation only</>
+                                            <><strong>{primaryUnits.length} total</strong>: {bedUnitCount} with beds, {primaryUnits.length - bedUnitCount} workstation only</>
                                         ) : 'Loading…'}
                                     </p>
                                 </div>
@@ -2299,7 +2396,7 @@ export default function DepartmentsManagement() {
                                 </div>
                             </header>
 
-                            {units.length > 0 ? (
+                            {primaryUnits.length > 0 ? (
                                 <div className="du-filters">
                                     <div className="du-search">
                                         <span className="material-icons-round" aria-hidden>search</span>
@@ -2333,7 +2430,7 @@ export default function DepartmentsManagement() {
                                     />
                                     {unitFiltersActive ? (
                                         <span className="du-filters__result">
-                                            {filteredUnits.length} of {units.length} shown
+                                            {filteredUnits.length} of {primaryUnits.length} shown
                                             <button type="button" className="du-link" onClick={clearUnitFilters}>Clear</button>
                                         </span>
                                     ) : null}
@@ -2344,7 +2441,7 @@ export default function DepartmentsManagement() {
                                 <div className="du-empty">
                                     <p className="du-empty__text" style={{ margin: '0 auto' }}>Loading units and workstations…</p>
                                 </div>
-                            ) : units.length === 0 ? (
+                            ) : primaryUnits.length === 0 ? (
                                 <div className="du-empty">
                                     <p className="du-empty__title">No units or workstations yet</p>
                                     <p className="du-empty__text">Add the wards, units and workstations where staff work. Each one gets its own roster.</p>
@@ -2376,7 +2473,7 @@ export default function DepartmentsManagement() {
                                                 <th scope="col">Type</th>
                                                 <th scope="col">Location</th>
                                                 <th scope="col">Rosters</th>
-                                                <th scope="col" className="du-col-num">Staff</th>
+                                                <th scope="col" className="du-col-staff">Staff</th>
                                                 <th scope="col"><span className="sr-only">Actions</span></th>
                                             </tr>
                                         </thead>
@@ -2428,11 +2525,7 @@ export default function DepartmentsManagement() {
                                                                 )}
                                                             </td>
                                                             <td>{roomCount > 0 ? `${roomCount} room${roomCount === 1 ? '' : 's'}` : 'Single roster'}</td>
-                                                            <td className="du-col-num">
-                                                                {staffCount === null
-                                                                    ? <span className="du-muted">—</span>
-                                                                    : staffCount === 0 ? <span className="du-muted">0</span> : staffCount}
-                                                            </td>
+                                                            <td className="du-col-staff">{staffPill(staffCount)}</td>
                                                             <td>
                                                                 <button
                                                                     type="button"
@@ -2447,8 +2540,8 @@ export default function DepartmentsManagement() {
                                                                         const below = r.bottom + 4;
                                                                         setRowMenu({
                                                                             id: u.id,
-                                                                            left: Math.max(8, r.right - 168),
-                                                                            top: below + 90 > window.innerHeight ? Math.max(8, r.top - 84) : below,
+                                                                            left: Math.max(8, r.right - ROW_MENU_WIDTH),
+                                                                            top: below + ROW_MENU_HEIGHT > window.innerHeight ? Math.max(8, r.top - ROW_MENU_HEIGHT - 4) : below,
                                                                         });
                                                                     }}
                                                                 >
@@ -2497,7 +2590,7 @@ export default function DepartmentsManagement() {
                                             <button
                                                 type="button"
                                                 className="btn btn-secondary btn-sm"
-                                                onClick={() => startMoveToPrimary(editDept)}
+                                                onClick={() => moveDeptToPrimary(editDept)}
                                             >
                                                 <span className="material-icons-round" style={{ fontSize: 14 }}>drive_file_move</span>
                                                 Move to Primary Work Stations
@@ -2617,7 +2710,7 @@ export default function DepartmentsManagement() {
                                 <div style={{ minWidth: 0 }}>
                                     <h2 className="du-card__title" id="du-depts-title">Other Departments</h2>
                                     <p className="du-card__count">
-                                        <strong>{otherDepartments.length} department{otherDepartments.length !== 1 ? 's' : ''}</strong>: no inpatient beds and no roster
+                                        <strong>{otherTotal} department{otherTotal !== 1 ? 's' : ''}</strong>: no inpatient beds and no roster
                                     </p>
                                 </div>
                                 <div className="du-card__actions">
@@ -2648,7 +2741,7 @@ export default function DepartmentsManagement() {
                                     </div>
                                     {deptSearch.trim() ? (
                                         <span className="du-filters__result">
-                                            {filteredDepartments.length} of {otherDepartments.length} shown
+                                            {otherShown} of {otherTotal} shown
                                             <button type="button" className="du-link" onClick={() => setDeptSearch('')}>Clear</button>
                                         </span>
                                     ) : null}
@@ -2659,7 +2752,7 @@ export default function DepartmentsManagement() {
                                 <div className="du-empty">
                                     <p className="du-empty__text" style={{ margin: '0 auto' }}>Loading departments…</p>
                                 </div>
-                            ) : otherDepartments.length === 0 ? (
+                            ) : otherTotal === 0 ? (
                                 <div className="du-empty">
                                     <p className="du-empty__title">No other departments yet</p>
                                     <p className="du-empty__text">Departments with no inpatient beds and no roster, such as Administration, are listed here.</p>
@@ -2668,7 +2761,7 @@ export default function DepartmentsManagement() {
                                         Add department
                                     </button>
                                 </div>
-                            ) : filteredDepartments.length === 0 ? (
+                            ) : otherShown === 0 ? (
                                 <div className="du-empty">
                                     <p className="du-empty__title">Nothing matches</p>
                                     <p className="du-empty__text">No department fits this search.</p>
@@ -2689,7 +2782,7 @@ export default function DepartmentsManagement() {
                                                 <th scope="col" className="du-th-name">Name</th>
                                                 <th scope="col">Description</th>
                                                 <th scope="col">Workstations under it</th>
-                                                <th scope="col" className="du-col-num">Staff</th>
+                                                <th scope="col" className="du-col-staff">Staff</th>
                                                 <th scope="col"><span className="sr-only">Actions</span></th>
                                             </tr>
                                         </thead>
@@ -2720,11 +2813,7 @@ export default function DepartmentsManagement() {
                                                                 : <span className="du-muted">No description</span>}
                                                         </td>
                                                         <td>{linked > 0 ? linked : <span className="du-muted">None</span>}</td>
-                                                        <td className="du-col-num">
-                                                            {typeof d.member_count === 'number'
-                                                                ? (d.member_count === 0 ? <span className="du-muted">0</span> : d.member_count)
-                                                                : <span className="du-muted">—</span>}
-                                                        </td>
+                                                        <td className="du-col-staff">{staffPill(d.member_count)}</td>
                                                         <td>
                                                             <button
                                                                 type="button"
@@ -2740,8 +2829,60 @@ export default function DepartmentsManagement() {
                                                                     setRowMenu({
                                                                         id: d.id,
                                                                         kind: 'dept',
-                                                                        left: Math.max(8, r.right - 228),
-                                                                        top: below + 130 > window.innerHeight ? Math.max(8, r.top - 124) : below,
+                                                                        left: Math.max(8, r.right - ROW_MENU_WIDTH),
+                                                                        top: below + ROW_MENU_HEIGHT > window.innerHeight ? Math.max(8, r.top - ROW_MENU_HEIGHT - 4) : below,
+                                                                    });
+                                                                }}
+                                                            >
+                                                                <span className="material-icons-round" aria-hidden>more_horiz</span>
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                            {filteredOtherUnits.map(u => {
+                                                const staffCount = staffCounts ? (staffCounts.get(u.id) || 0) : null;
+                                                return (
+                                                    <tr
+                                                        key={`unit-${u.id}`}
+                                                        className="du-row"
+                                                        data-menu-open={(rowMenu?.kind !== 'dept' && rowMenu?.id === u.id) || undefined}
+                                                        onClick={() => openUnit(u.id)}
+                                                    >
+                                                        <td>
+                                                            <div className="du-name">
+                                                                <span className="du-chev" aria-hidden />
+                                                                <span className="du-name__main">
+                                                                    <button type="button" className="du-name__btn" onClick={e => { e.stopPropagation(); openUnit(u.id); }}>
+                                                                        {u.name}
+                                                                    </button>
+                                                                </span>
+                                                            </div>
+                                                        </td>
+                                                        <td>
+                                                            {(u.description || '').trim()
+                                                                ? <span className="du-desc" title={u.description}>{u.description}</span>
+                                                                : <span className="du-muted">Unit, no roster</span>}
+                                                        </td>
+                                                        <td><span className="du-muted">None</span></td>
+                                                        <td className="du-col-staff">{staffPill(staffCount)}</td>
+                                                        <td>
+                                                            <button
+                                                                type="button"
+                                                                className="du-more"
+                                                                aria-haspopup="menu"
+                                                                aria-expanded={rowMenu?.kind !== 'dept' && rowMenu?.id === u.id}
+                                                                aria-label={`Actions for ${u.name}`}
+                                                                onClick={e => {
+                                                                    e.stopPropagation();
+                                                                    if (rowMenu?.kind !== 'dept' && rowMenu?.id === u.id) { setRowMenu(null); return; }
+                                                                    const r = e.currentTarget.getBoundingClientRect();
+                                                                    const below = r.bottom + 4;
+                                                                    setRowMenu({
+                                                                        id: u.id,
+                                                                        kind: 'unit',
+                                                                        left: Math.max(8, r.right - ROW_MENU_WIDTH),
+                                                                        top: below + ROW_MENU_HEIGHT > window.innerHeight ? Math.max(8, r.top - ROW_MENU_HEIGHT - 4) : below,
                                                                     });
                                                                 }}
                                                             >
@@ -2765,23 +2906,27 @@ export default function DepartmentsManagement() {
                 const dept = departments.find(d => d.id === rowMenu.id);
                 if (!dept) return null;
                 return (
-                    <div className="du-menu" role="menu" style={{ top: rowMenu.top, left: rowMenu.left, width: 228 }}>
+                    <div className="du-menu" role="menu" style={{ top: rowMenu.top, left: rowMenu.left }}>
                         <button type="button" role="menuitem" className="du-menu__item" onClick={() => { setRowMenu(null); setEditingDept(dept.id); setDeptOpen(true); }}>
                             <span className="material-icons-round" aria-hidden>edit</span>
-                            Edit
+                            <span className="du-menu__text">Edit</span>
                         </button>
-                        <button type="button" role="menuitem" className="du-menu__item" onClick={() => { setRowMenu(null); startMoveToPrimary(dept); }}>
-                            <span className="material-icons-round" aria-hidden>drive_file_move</span>
-                            Move to Primary Work Stations
+                        <button type="button" role="menuitem" className="du-menu__item du-menu__item--tall" onClick={() => moveDeptToPrimary(dept)}>
+                            <span className="material-icons-round" aria-hidden>arrow_upward</span>
+                            <span className="du-menu__text">
+                                Move to Primary Work Stations
+                                <small>Gives it a roster</small>
+                            </span>
                         </button>
+                        <div className="du-menu__sep" role="separator" />
                         <button
                             type="button"
                             role="menuitem"
                             className="du-menu__item du-menu__item--danger"
                             onClick={() => { setRowMenu(null); setPendingDelete({ kind: 'department', id: dept.id, label: dept.name }); }}
                         >
-                            <span className="material-icons-round" aria-hidden>delete</span>
-                            Delete
+                            <span className="material-icons-round" aria-hidden>delete_outline</span>
+                            <span className="du-menu__text">Delete</span>
                         </button>
                     </div>
                 );
@@ -2789,21 +2934,29 @@ export default function DepartmentsManagement() {
                 <div className="du-menu" role="menu" style={{ top: rowMenu.top, left: rowMenu.left }}>
                     <button type="button" role="menuitem" className="du-menu__item" onClick={() => openUnit(rowMenu.id)}>
                         <span className="material-icons-round" aria-hidden>edit</span>
-                        Edit
+                        <span className="du-menu__text">Edit</span>
                     </button>
-                    <button
-                        type="button"
-                        role="menuitem"
-                        className="du-menu__item"
-                        onClick={() => {
-                            const unit = units.find(u => u.id === rowMenu.id);
-                            setRowMenu(null);
-                            if (unit) setPendingDelete({ kind: 'move-to-other', id: unit.id, label: unit.name });
-                        }}
-                    >
-                        <span className="material-icons-round" aria-hidden>drive_file_move</span>
-                        Move to Other Departments
-                    </button>
+                    {(() => {
+                        const toPrimary = units.find(u => u.id === rowMenu.id)?.workstation_type === 'other';
+                        return (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                className="du-menu__item du-menu__item--tall"
+                                onClick={() => {
+                                    const unit = units.find(u => u.id === rowMenu.id);
+                                    if (unit) moveUnit(unit); else setRowMenu(null);
+                                }}
+                            >
+                                <span className="material-icons-round" aria-hidden>{toPrimary ? 'arrow_upward' : 'arrow_downward'}</span>
+                                <span className="du-menu__text">
+                                    {toPrimary ? 'Move to Primary Work Stations' : 'Move to Other Departments'}
+                                    <small>{toPrimary ? 'Gives it a roster' : 'Its roster is deleted'}</small>
+                                </span>
+                            </button>
+                        );
+                    })()}
+                    <div className="du-menu__sep" role="separator" />
                     <button
                         type="button"
                         role="menuitem"
@@ -2814,8 +2967,8 @@ export default function DepartmentsManagement() {
                             if (unit) setPendingDelete({ kind: 'unit', id: unit.id, label: unit.name });
                         }}
                     >
-                        <span className="material-icons-round" aria-hidden>delete</span>
-                        Delete
+                        <span className="material-icons-round" aria-hidden>delete_outline</span>
+                        <span className="du-menu__text">Delete</span>
                     </button>
                 </div>
             ) : null}
@@ -2906,6 +3059,14 @@ export default function DepartmentsManagement() {
                         </div>
                     </div>
                 </div>
+            ) : null}
+            {moveTarget ? (
+                <MoveWorkstationDialog
+                    target={moveTarget}
+                    schedulingOnly={schedulingOnly}
+                    onClose={() => setMoveTarget(null)}
+                    onMoved={result => { void handleMoved(result); }}
+                />
             ) : null}
         </>
     );

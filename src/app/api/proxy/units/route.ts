@@ -20,6 +20,8 @@ export async function GET(req: NextRequest) {
         const deptId = searchParams.get('department_id');
         if (deptId) url.searchParams.set('department_id', deptId);
 
+        const workstationType = searchParams.get('workstation_type');
+        if (workstationType) url.searchParams.set('workstation_type', workstationType);
         const hasInpatientBeds = searchParams.get('has_inpatient_beds');
         if (hasInpatientBeds === 'true' || hasInpatientBeds === 'false') {
             url.searchParams.set('has_inpatient_beds', hasInpatientBeds);
