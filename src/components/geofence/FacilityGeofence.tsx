@@ -15,16 +15,17 @@ import {
     fetchClockZones,
     formatArea,
     formatDistance,
+    guessViewerPlace,
     loadDraftZones,
     mapboxToPlaces,
     maptilerToPlaces,
     mergePlaces,
+    distanceM,
     newZoneId,
     polygonAreaM2,
     polygonCentroid,
     polygonPerimeterM,
     saveDraftZones,
-    SEARCH_COUNTRIES,
     updateClockZone,
     zonesToGeoJson,
     type GeofenceZone,
@@ -84,9 +85,20 @@ function basemapConfig(base: BaseLayer, show3d: boolean): Record<string, string 
     };
 }
 
-/** Ghana — most Helix facilities; replaced by the saved zones' bounds once there are any. */
-const DEFAULT_CENTER: LatLng = [7.95, -1.03];
-const DEFAULT_ZOOM = 6.2;
+/** Ghana — most Helix facilities, and the fallback when the viewer's country is unknown. */
+const GHANA_VIEW = { center: [7.95, -1.03] as LatLng, zoom: 6.2 };
+
+/**
+ * Where the map opens before any zones are saved: the viewer's country, guessed from the
+ * browser timezone, so search ranks places near them first. The saved zones' bounds win
+ * once there are any.
+ */
+function startView(): { center: LatLng; zoom: number } {
+    const place = guessViewerPlace();
+    return !place || place.country === 'GH' ? GHANA_VIEW : { center: place.center, zoom: 5 };
+}
+/** Furthest out the map goes: about a continent, never the whole world. */
+const MIN_ZOOM = 3;
 /** Pitch used for the 3D view and when flying to a searched place. */
 const TILT = 55;
 
@@ -326,18 +338,21 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
         if (!MAPBOX_TOKEN) return;
         let cancelled = false;
         let map: MapboxMap | null = null;
+        const start = startView();
         void import('mapbox-gl').then(({ default: mapboxgl }) => {
             if (cancelled || !mapEl.current) return;
             sdkRef.current = mapboxgl;
             mapboxgl.accessToken = MAPBOX_TOKEN;
-            // Opens straight on the facility region; the initial-fit effect snaps to the saved zones.
+            // Opens on the viewer's country; the initial-fit effect snaps to the saved zones.
             map = new mapboxgl.Map({
                 container: mapEl.current,
                 style: STYLES.map,
                 config: { basemap: basemapConfig('map', false) },
-                projection: 'globe',
-                center: toLngLat(DEFAULT_CENTER),
-                zoom: DEFAULT_ZOOM,
+                // Flat map: never the round globe, and never zoomed out past a region.
+                projection: 'mercator',
+                minZoom: MIN_ZOOM,
+                center: toLngLat(start.center),
+                zoom: start.zoom,
                 attributionControl: false,
                 doubleClickZoom: true,
             });
@@ -727,10 +742,21 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
         setSearching(true);
         setSearchError('');
         const center = mapRef.current?.getCenter();
-        const near = center ? `${center.lng},${center.lat}` : `${DEFAULT_CENTER[1]},${DEFAULT_CENTER[0]}`;
-
-        const mapbox = async () => {
-            const params = new URLSearchParams({ q: term, limit: '6', language: 'en', country: SEARCH_COUNTRIES, proximity: near, access_token: MAPBOX_TOKEN });
+        // The viewer's own country ranks first among equally good matches (Ghana if unknown).
+        const home = guessViewerPlace()?.country.toLowerCase() || 'gh';
+        const homeCenter = startView().center;
+        const mapCenter: LatLng = center ? [center.lat, center.lng] : homeCenter;
+        const asParam = ([lat, lng]: LatLng) => `${lng},${lat}`;
+        const near = asParam(mapCenter);
+        // The home pass leans toward the map only while it's over (or near) the home country;
+        // otherwise toward the home country itself, so its best matches still come back.
+        const nearHome = asParam(distanceM(mapCenter, homeCenter) < 1_500_000 ? mapCenter : homeCenter);
+        // Home: both providers, limited to the viewer's country, wherever the map is pointing.
+        // Elsewhere: Mapbox worldwide, so a place in any country is still found (MapTiler
+        // worldwide is too noisy to add).
+        const mapbox = async (country?: string) => {
+            const params = new URLSearchParams({ q: term, limit: '6', language: 'en', proximity: country ? nearHome : near, access_token: MAPBOX_TOKEN });
+            if (country) params.set('country', country);
             const res = await fetch(`https://api.mapbox.com/search/searchbox/v1/forward?${params}`);
             if (!res.ok) throw new Error(String(res.status));
             return mapboxToPlaces(((await res.json()) as { features?: SearchFeatureLike[] }).features || []);
@@ -739,7 +765,7 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
             if (!MAPTILER_KEY) return [];
             // POIs are opt-in on MapTiler; they catch partial names ("37 military") that Mapbox misses.
             const params = new URLSearchParams({
-                key: MAPTILER_KEY, limit: '10', language: 'en', country: SEARCH_COUNTRIES, proximity: near, autocomplete: 'true',
+                key: MAPTILER_KEY, limit: '10', language: 'en', country: home, proximity: nearHome, autocomplete: 'true',
                 types: 'poi,neighbourhood,place,locality,municipality,county,address,road',
             });
             const res = await fetch(`https://api.maptiler.com/geocoding/${encodeURIComponent(term)}.json?${params}`);
@@ -747,20 +773,22 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
             return maptilerToPlaces(((await res.json()) as { features?: MapTilerFeatureLike[] }).features || []);
         };
 
-        // Show whichever provider answers first, then merge in the other; only fail when both do.
+        // Show whichever pass answers first, then merge in the others; only fail when all do.
         let fromMapbox: PlaceResult[] = [];
         let fromMaptiler: PlaceResult[] = [];
+        let fromElsewhere: PlaceResult[] = [];
         const show = () => {
             if (seq !== searchSeq.current) return;
-            setResults(mergePlaces(term, fromMapbox, fromMaptiler));
+            setResults(mergePlaces(term, fromMapbox, fromMaptiler, fromElsewhere, home));
             setSearched(term);
         };
-        const [a, b] = await Promise.allSettled([
-            mapbox().then(r => { fromMapbox = r; show(); }),
+        const settled = await Promise.allSettled([
+            mapbox(home).then(r => { fromMapbox = r; show(); }),
             maptiler().then(r => { fromMaptiler = r; show(); }),
+            mapbox().then(r => { fromElsewhere = r; show(); }),
         ]);
         if (seq !== searchSeq.current) return;
-        if (a.status === 'rejected' && b.status === 'rejected') {
+        if (settled.every(r => r.status === 'rejected')) {
             setResults([]);
             setSearchError('Search isn’t responding. Try again in a moment.');
         }
@@ -780,8 +808,14 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
         setPickedPlace(place);
         if (!sdk || !map) return;
         // Areas and streets fit their extent; a single place gets a smooth fly-in. The current
-        // tilt is kept, so arrivals stay flat unless the 3D view is on.
-        if (place.bounds) {
+        // tilt is kept, so arrivals stay flat unless the 3D view is on. A far jump (another
+        // country) cuts straight there instead of zooming out over the world first.
+        const here = map.getCenter();
+        if (distanceM([here.lat, here.lng], place.center) > 800_000) {
+            map.jumpTo(place.bounds
+                ? map.cameraForBounds([toLngLat(place.bounds[0]), toLngLat(place.bounds[1])], { padding: 90, maxZoom: 17 }) || { center: toLngLat(place.center), zoom: 15 }
+                : { center: toLngLat(place.center), zoom: 17.2 });
+        } else if (place.bounds) {
             map.fitBounds([toLngLat(place.bounds[0]), toLngLat(place.bounds[1])], { padding: 90, maxZoom: 17, duration: 2200, essential: true });
         } else {
             map.flyTo({ center: toLngLat(place.center), zoom: 17.2, duration: 2600, curve: 1.5, essential: true });

@@ -4,6 +4,7 @@
  */
 
 import { isSchedulingOffError, publishSchedulingEnabled } from '@/lib/facility-product';
+import { TIMEZONE_PLACES } from '@/lib/timezone-places';
 
 export type LatLng = [number, number];
 
@@ -32,6 +33,8 @@ export type PlaceResult = {
     kind: string;
     center: LatLng;
     bounds: [LatLng, LatLng] | null;
+    /** Lower-case ISO country code, when the provider gives one. */
+    country?: string;
 };
 
 const EARTH_RADIUS_M = 6371008.8;
@@ -49,7 +52,7 @@ export function polygonAreaM2(points: LatLng[]): number {
     return Math.abs((total * EARTH_RADIUS_M * EARTH_RADIUS_M) / 2);
 }
 
-function distanceM([lat1, lng1]: LatLng, [lat2, lng2]: LatLng): number {
+export function distanceM([lat1, lng1]: LatLng, [lat2, lng2]: LatLng): number {
     const dLat = rad(lat2 - lat1);
     const dLng = rad(lng2 - lng1);
     const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
@@ -156,11 +159,41 @@ export function zonesToGeoJson(zones: GeofenceZone[], facility: { id: string; na
 
 /* ── Place search ────────────────────────────────────────────────
  * Two providers, queried together: Mapbox Search Box knows named places (hospitals,
- * clinics, schools), while MapTiler (OpenStreetMap) covers Ghana's suburbs and streets,
- * which Mapbox's data mostly lacks. */
+ * clinics, schools), while MapTiler (OpenStreetMap) covers suburbs and streets (e.g. in
+ * Ghana) that Mapbox's data mostly lacks. Search is worldwide: a home pass (both providers,
+ * limited to the viewer's country from guessViewerPlace) is listed ahead of a worldwide
+ * Mapbox pass, wherever the map happens to be pointing. */
 
-/** Search is limited to these ISO country codes (Helix facilities are in Ghana). */
-export const SEARCH_COUNTRIES = 'gh';
+/** Legacy names some browsers still report, mapped to their current tz database name. */
+const TIMEZONE_ALIASES: Record<string, string> = {
+    'Asia/Calcutta': 'Asia/Kolkata', 'Asia/Saigon': 'Asia/Ho_Chi_Minh', 'Asia/Katmandu': 'Asia/Kathmandu',
+    'Asia/Rangoon': 'Asia/Yangon', 'Europe/Kiev': 'Europe/Kyiv', 'America/Buenos_Aires': 'America/Argentina/Buenos_Aires',
+    'America/Godthab': 'America/Nuuk', 'Atlantic/Faeroe': 'Atlantic/Faroe', 'Pacific/Truk': 'Pacific/Chuuk',
+    'Pacific/Ponape': 'Pacific/Pohnpei', 'Asia/Ulan_Bator': 'Asia/Ulaanbaatar', 'Asia/Dacca': 'Asia/Dhaka',
+    'Asia/Thimbu': 'Asia/Thimphu', 'Asia/Chongqing': 'Asia/Shanghai', 'Asia/Harbin': 'Asia/Shanghai',
+    'Africa/Asmera': 'Africa/Asmara', 'America/Indianapolis': 'America/Indiana/Indianapolis',
+    'America/Louisville': 'America/Kentucky/Louisville', 'Australia/ACT': 'Australia/Sydney',
+    'US/Eastern': 'America/New_York', 'US/Central': 'America/Chicago', 'US/Mountain': 'America/Denver',
+    'US/Pacific': 'America/Los_Angeles', 'GB': 'Europe/London',
+    'America/Cordoba': 'America/Argentina/Cordoba', 'America/Catamarca': 'America/Argentina/Catamarca',
+    'America/Jujuy': 'America/Argentina/Jujuy', 'America/Mendoza': 'America/Argentina/Mendoza',
+    'America/Coral_Harbour': 'America/Atikokan', 'Pacific/Enderbury': 'Pacific/Kanton',
+};
+
+/**
+ * Where the viewer probably is, from the browser's timezone: the country and its reference
+ * city. Needs no permission prompt and makes no network call. Null when the zone is unknown
+ * (e.g. "UTC").
+ */
+export function guessViewerPlace(): { country: string; center: LatLng } | null {
+    try {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+        const hit = TIMEZONE_PLACES[TIMEZONE_ALIASES[tz] || tz];
+        return hit ? { country: hit[0], center: [hit[1], hit[2]] } : null;
+    } catch {
+        return null;
+    }
+}
 
 /** Minimal shape of a Mapbox Search Box `forward` feature that this page reads. */
 export type SearchFeatureLike = {
@@ -173,6 +206,7 @@ export type SearchFeatureLike = {
         feature_type?: string;
         bbox?: number[];
         poi_category?: string[];
+        context?: { country?: { country_code?: string } };
     };
 };
 
@@ -185,6 +219,7 @@ export type MapTilerFeatureLike = {
     place_type_name?: string[];
     center?: number[];
     bbox?: number[];
+    properties?: { country_code?: string };
 };
 
 const KIND_LABELS: Record<string, string> = {
@@ -198,6 +233,9 @@ function boundsFromBbox(bbox: unknown): [LatLng, LatLng] | null {
     return bb && (bb[0] !== bb[2] || bb[1] !== bb[3]) ? [[bb[1], bb[0]], [bb[3], bb[2]]] : null;
 }
 
+/** A bare number ("37") is a house number or postcode, never a place to fence. */
+const isBareNumber = (name: string) => /^[\d\s\-/.,#()]+$/.test(name);
+
 export function mapboxToPlaces(features: SearchFeatureLike[]): PlaceResult[] {
     return features.flatMap((f, idx) => {
         const coords = Array.isArray(f.geometry?.coordinates) ? f.geometry.coordinates as number[] : [];
@@ -205,6 +243,7 @@ export function mapboxToPlaces(features: SearchFeatureLike[]): PlaceResult[] {
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return [];
         const p = f.properties || {};
         const type = p.feature_type || '';
+        if (type === 'postcode' || isBareNumber(p.name || '')) return [];
         return [{
             id: `mb-${p.mapbox_id || `${idx}-${lat},${lng}`}`,
             name: p.name || 'Unnamed place',
@@ -212,6 +251,7 @@ export function mapboxToPlaces(features: SearchFeatureLike[]): PlaceResult[] {
             kind: (p.poi_category?.[0] || (KIND_LABELS[type] ?? type)).replace(/_/g, ' '),
             center: [lat, lng] as LatLng,
             bounds: boundsFromBbox(p.bbox),
+            country: p.context?.country?.country_code?.toLowerCase(),
         }];
     });
 }
@@ -223,6 +263,7 @@ export function maptilerToPlaces(features: MapTilerFeatureLike[]): PlaceResult[]
         const full = f.place_name || '';
         const name = f.text || full.split(',')[0] || 'Unnamed place';
         const type = f.place_type?.[0] || '';
+        if (type === 'postal_code' || isBareNumber(name)) return [];
         return [{
             id: `mt-${f.id ?? `${idx}-${lat},${lng}`}`,
             name,
@@ -230,6 +271,7 @@ export function maptilerToPlaces(features: MapTilerFeatureLike[]): PlaceResult[]
             kind: (KIND_LABELS[type] ?? f.place_type_name?.[0] ?? type).replace(/_/g, ' '),
             center: [lat, lng] as LatLng,
             bounds: boundsFromBbox(f.bbox),
+            country: f.properties?.country_code?.toLowerCase(),
         }];
     });
 }
@@ -237,23 +279,29 @@ export function maptilerToPlaces(features: MapTilerFeatureLike[]): PlaceResult[]
 const normName = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 /**
- * Closest name match first (exact, then prefix, then the rest). On a tie, Mapbox's named
- * places lead, then areas and streets, then other places. The same name within ~3 km is
- * shown once.
+ * Closest name match first (exact, then prefix, then contains, then the rest). Among equally
+ * good matches, places in the viewer's own country (`home`, e.g. "gh"; `mapbox` + `maptiler`
+ * come from the home-country pass) beat anywhere else (`elsewhere`, the worldwide pass). So
+ * "37" in Ghana finds 37 Military Hospital before Colombia or the US, while "New York" still
+ * finds the city over "New York Street" in Ghana. Then Mapbox's named places lead, then areas
+ * and streets, then other places. The same name within ~3 km is shown once.
  */
-export function mergePlaces(query: string, mapbox: PlaceResult[], maptiler: PlaceResult[], limit = 8): PlaceResult[] {
+export function mergePlaces(query: string, mapbox: PlaceResult[], maptiler: PlaceResult[], elsewhere: PlaceResult[] = [], home = '', limit = 8): PlaceResult[] {
     const q = normName(query);
     const match = (p: PlaceResult) => {
         const n = normName(p.name);
-        return n === q ? 0 : n.startsWith(q) ? 1 : 2;
+        return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : 3;
     };
     const isArea = (p: PlaceResult) => !!p.bounds || ['area', 'street', 'neighbourhood', 'district', 'town'].includes(p.kind);
     const tagged = [
-        ...mapbox.map(p => ({ p, tier: isArea(p) ? 1 : 0 })),
-        ...maptiler.map(p => ({ p, tier: isArea(p) ? 1 : 2 })),
+        ...mapbox.map(p => ({ p, far: 0, tier: isArea(p) ? 1 : 0 })),
+        ...maptiler.map(p => ({ p, far: 0, tier: isArea(p) ? 1 : 2 })),
+        ...elsewhere.map(p => ({ p, far: 1, tier: isArea(p) ? 1 : 0 })),
     ];
     // Array.sort is stable, so each provider's own relevance order survives within a tier.
-    tagged.sort((a, b) => match(a.p) - match(b.p) || a.tier - b.tier);
+    const away = (p: PlaceResult) => (home && p.country === home ? 0 : 1);
+    // Better name match first; then home country, then the home pass, then elsewhere.
+    tagged.sort((a, b) => match(a.p) - match(b.p) || away(a.p) - away(b.p) || a.far - b.far || a.tier - b.tier);
     const out: PlaceResult[] = [];
     for (const { p } of tagged) {
         if (out.some(o => normName(o.name) === normName(p.name) && distanceM(o.center, p.center) < 3000)) continue;
