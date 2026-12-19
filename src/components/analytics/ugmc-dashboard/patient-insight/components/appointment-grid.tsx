@@ -5,8 +5,8 @@ import DashboardCard from "@/components/analytics/ugmc-dashboard/shared/dashboar
 import Text from "@/components/analytics/text";
 import { FaCalendar, FaExpandAlt, FaCompressAlt } from "react-icons/fa";
 import dynamic from "next/dynamic";
-import { useTheme } from "next-themes";
-import clsx from "clsx";
+import { BLUE, STATUS, barColumnWidth, chartOptions as themedChart } from "@/components/analytics/ui/analytics-theme";
+import ChartCardHeader from "@/components/analytics/ui/ChartCardHeader";
 import FullscreenOverlay from "@/components/analytics/fullscreen-overlay";
 import { responseMinutes } from "@/lib/analytics/distribution-metrics";
 
@@ -21,7 +21,7 @@ const MiniDonut = ({ percentage, color }: { percentage: number; color: string })
 	return (
 		<div className="relative flex items-center justify-center w-[48px] h-[48px]">
 			<svg width="48" height="48" viewBox="0 0 48 48">
-				<circle cx="24" cy="24" r={radius} fill="none" stroke="#EAEBEC" strokeWidth={strokeWidth} />
+				<circle cx="24" cy="24" r={radius} fill="none" stroke="rgba(15,23,42,0.08)" strokeWidth={strokeWidth} />
 				<circle cx="24" cy="24" r={radius} fill="none" stroke={color} strokeWidth={strokeWidth} strokeDasharray={strokeDasharray} strokeLinecap="round" transform="rotate(-90 24 24)" />
 			</svg>
 			<span className="absolute font-semibold text-[12px] leading-[100%]" style={{ color: color }}>{percentage}%</span>
@@ -47,19 +47,14 @@ const AppointmentCancellationBreakdown = ({ data }: { data: any }) => {
 		.slice(0, 4);
 
 	return (
-		<DashboardCard padding="none" className="flex flex-col" style={{ padding: 18, height: 380, gridColumn: 'span 4' }}>
-			<div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
-				<div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-					<Text variant="body-md-semibold" color="text-primary">Department Escalation Rates</Text>
-					<Text variant="body-sm" color="text-secondary">Top Escalated Departments</Text>
-				</div>
-			</div>
+		<DashboardCard padding="none" className="flex flex-col gap-4" style={{ padding: 16, height: 380, gridColumn: 'span 4' }}>
+			<ChartCardHeader title="Department Escalation Rates" subtitle="Top escalated departments" />
 			<div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
 				{depts.map((dept: any, index: number) => (
 					<div key={index}>
 						<div className="flex items-center justify-between min-h-[48px]">
-							<Text variant="body-sm-semibold" color="text-primary" className="truncate pr-4">{dept.department_name}</Text>
-							<MiniDonut percentage={Math.round(deptRate(dept))} color="#FF5F57" />
+							<Text variant="body-sm-semibold" color="text-primary" className="truncate pr-4">{dept.department_name || 'No department'}</Text>
+							<MiniDonut percentage={Math.round(deptRate(dept))} color={STATUS.critical} />
 						</div>
 						{index < depts.length - 1 && <div className="w-full h-px border-b border-tertiary" style={{ marginTop: 12 }} />}
 					</div>
@@ -87,22 +82,17 @@ const AppointmentCancellationChart = ({ isFullscreen = false, onToggleFullscreen
 	const categories = rolesList.map((d: any) => shortenRole(d.role_name));
 	const hasChartData = rolesList.length > 0;
 
-	const { resolvedTheme } = useTheme();
-
-	const chartOptions: ApexCharts.ApexOptions = {
-		chart: { type: 'bar', height: isFullscreen ? 450 : 280, toolbar: { show: false }, zoom: { enabled: false } },
-		colors: ['#ef4444'],
-		fill: { opacity: 0.7 },
+	const chartOptions: ApexCharts.ApexOptions = themedChart({
+		chart: { type: 'bar', height: isFullscreen ? 450 : 280 },
+		// One measure (minutes), so one blue.
+		colors: [BLUE[500]],
 		stroke: { show: false, width: 0 },
-		plotOptions: { bar: { borderRadius: 4, columnWidth: '50%', barHeight: '100%', colors: { backgroundBarColors: [] } } },
-		dataLabels: { enabled: false },
-		grid: { borderColor: '#e5e7eb', strokeDashArray: 0, xaxis: { lines: { show: false } }, yaxis: { lines: { show: true } } },
-		xaxis: { categories, axisBorder: { show: false }, axisTicks: { show: false }, labels: { rotate: 0, rotateAlways: false, style: { fontFamily: "system-ui, -apple-system, sans-serif", fontWeight: 500, fontSize: '12px', colors: '#9ca3af' } } },
-		yaxis: { min: 0, tickAmount: 5, labels: { style: { fontFamily: "system-ui, -apple-system, sans-serif", fontWeight: 500, fontSize: '12px', colors: '#9ca3af' }, formatter: (val) => `${val.toFixed(1)}m` } },
-		tooltip: { enabled: true, theme: resolvedTheme === "dark" || resolvedTheme === "blue" ? "dark" : "light", style: { fontSize: '12px', fontFamily: "system-ui, -apple-system, sans-serif" },
-            y: { formatter: (val) => `${val.toFixed(1)} mins` }
-        },
-	};
+		plotOptions: { bar: { columnWidth: barColumnWidth(categories.length) } },
+		xaxis: { categories, labels: { rotate: 0, rotateAlways: false } },
+		yaxis: { min: 0, tickAmount: 5, labels: { formatter: (val) => `${val.toFixed(1)}m` } },
+		legend: { show: false },
+		tooltip: { y: { formatter: (val) => `${val.toFixed(1)} mins` } },
+	});
 
 	const chartSeries = [{ name: 'Median acknowledgment time', data: chartData }];
 
@@ -114,32 +104,35 @@ const AppointmentCancellationChart = ({ isFullscreen = false, onToggleFullscreen
 
 	const chartContent = (
 		<>
-			<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-				<div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-					<div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-						<Text variant="body-md-semibold" color="text-primary">Average Response Time per Role</Text>
+			<ChartCardHeader
+				title="Average Response Time per Role"
+				subtitle="Roles with the longest acknowledgment times for critical messages"
+				actions={(
+					<>
 						{onViewMore && (
 							<button
+								type="button"
 								onClick={onViewMore}
-								className={clsx(
-									"px-3 py-1.5 rounded-md text-xs font-semibold transition-all duration-200",
-									"bg-accent-primary/10 hover:bg-accent-primary/20 text-accent-primary",
-									"cursor-pointer whitespace-nowrap"
-								)}
+								className="h-7 cursor-pointer whitespace-nowrap rounded-[8px] bg-accent-primary/10 px-2.5 text-xs font-semibold text-accent-primary transition-colors hover:bg-accent-primary/15"
 								title="View detailed role metrics"
 							>
-								View More
+								View more
 							</button>
 						)}
-					</div>
-					<Text variant="body-sm" color="text-secondary">Roles with longest acknowledgment times for critical messages</Text>
-				</div>
-				{onToggleFullscreen && (
-					<button onClick={onToggleFullscreen} className="bg-tertiary rounded-[8px] cursor-pointer hover:bg-tertiary/80 transition-colors" style={{ padding: 8 }}>
-						{isFullscreen ? <FaCompressAlt size={14} className="text-text-secondary" /> : <FaExpandAlt size={14} className="text-text-secondary" />}
-					</button>
+						{onToggleFullscreen && (
+							<button
+								type="button"
+								onClick={onToggleFullscreen}
+								className="flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-text-secondary transition-colors hover:bg-secondary hover:text-text-primary"
+								aria-label={isFullscreen ? 'Close' : 'Expand chart'}
+								title={isFullscreen ? 'Close' : 'Expand'}
+							>
+								{isFullscreen ? <FaCompressAlt size={13} /> : <FaExpandAlt size={13} />}
+							</button>
+						)}
+					</>
 				)}
-			</div>
+			/>
 			<div className="flex-1 w-full min-h-0">
 				{hasChartData ? (
 					<Chart options={chartOptions} series={chartSeries} type="bar" height={isFullscreen ? 450 : 280} width="100%" />
@@ -155,13 +148,13 @@ const AppointmentCancellationChart = ({ isFullscreen = false, onToggleFullscreen
 	if (isFullscreen) {
 		return (
 			<FullscreenOverlay onClose={() => onToggleFullscreen?.()}>
-				<div className="bg-primary rounded-[18px] w-full max-w-6xl max-h-[90vh] overflow-auto" style={{ padding: 24 }}>{chartContent}</div>
+				<div className="bg-primary rounded-[14px] w-full max-w-6xl max-h-[90vh] overflow-auto flex flex-col gap-4" style={{ padding: 24 }}>{chartContent}</div>
 			</FullscreenOverlay>
 		);
 	}
 
 	return (
-		<DashboardCard padding="none" className="flex flex-col" style={{ padding: 18, height: 380, gridColumn: 'span 8' }}>{chartContent}</DashboardCard>
+		<DashboardCard padding="none" className="flex flex-col gap-4" style={{ padding: 16, height: 380, gridColumn: 'span 8' }}>{chartContent}</DashboardCard>
 	);
 };
 

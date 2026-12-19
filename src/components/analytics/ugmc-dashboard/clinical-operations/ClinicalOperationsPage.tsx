@@ -20,7 +20,7 @@ const ClinicalOperationsPage = ({ data }: { data?: any }) => {
 	const cm = useMemo(() => normalizeCallMetricsFromUsage(data), [data]);
 
 	return (
-		<div className="w-full flex flex-col gap-[15px]">
+		<div className="flex w-full min-w-0 flex-col gap-4">
 			<CallKPIRow data={data} />
 
 			{/* Outbound & inbound outcome charts */}
@@ -50,14 +50,14 @@ const ClinicalOperationsPage = ({ data }: { data?: any }) => {
 			</div>
 
 			{/* Volume distribution */}
-			<div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-				<div className="animate-slide-in-up" style={{ animationDelay: '600ms', opacity: 0, animationFillMode: 'forwards' }}>
+			<div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3">
+				<div className="animate-slide-in-up h-full" style={{ animationDelay: '600ms', opacity: 0, animationFillMode: 'forwards' }}>
 					<ICUVacantBeds callMetrics={cm} />
 				</div>
-				<div className="animate-slide-in-up" style={{ animationDelay: '700ms', opacity: 0, animationFillMode: 'forwards' }}>
+				<div className="animate-slide-in-up h-full" style={{ animationDelay: '700ms', opacity: 0, animationFillMode: 'forwards' }}>
 					<PharmacyPrescription callMetrics={cm} />
 				</div>
-				<div className="animate-slide-in-up" style={{ animationDelay: '800ms', opacity: 0, animationFillMode: 'forwards' }}>
+				<div className="animate-slide-in-up h-full" style={{ animationDelay: '800ms', opacity: 0, animationFillMode: 'forwards' }}>
 					<NurseToPatientRatio callMetrics={cm} />
 				</div>
 			</div>

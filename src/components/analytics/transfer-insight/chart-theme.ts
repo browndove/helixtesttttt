@@ -1,4 +1,5 @@
 import type { ApexOptions } from "apexcharts";
+import { BLUE, CHART_FONT, chartOptions } from "@/components/analytics/ui/analytics-theme";
 
 /** Max rows for facility list chart. */
 export const TRANSFER_FACILITY_TOP_N = 5;
@@ -20,12 +21,11 @@ export function truncateChartLabel(label: string, maxLen = 26): string {
     return `${trimmed.slice(0, maxLen - 1)}…`;
 }
 
-const chartFont =
-    'system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif';
+const chartFont = CHART_FONT;
 
 export const chartLabelStyle = {
     colors: "var(--text-secondary)",
-    fontSize: "10px",
+    fontSize: "11px",
     fontWeight: 400,
     fontFamily: chartFont,
 };
@@ -33,36 +33,19 @@ export const chartLabelStyle = {
 export const roleChartLabelStyle = {
     colors: "var(--text-primary)",
     fontSize: "12px",
-    fontWeight: 600,
+    fontWeight: 500,
     fontFamily: chartFont,
 };
 
 export const roleChartAxisStyle = {
     colors: "var(--text-secondary)",
     fontSize: "11px",
-    fontWeight: 600,
+    fontWeight: 400,
     fontFamily: chartFont,
 };
 
-export const ROLE_CHART_BAR_COLOR = "#1A5FAD";
+/** Single-measure bars (transfers by role): the shared Helix blue. */
+export const ROLE_CHART_BAR_COLOR: string = BLUE[500];
 
-export const baseChartOptions: ApexOptions = {
-    chart: {
-        toolbar: { show: false },
-        zoom: { enabled: false },
-        animations: { enabled: true, speed: 800 },
-        fontFamily: chartFont,
-    },
-    dataLabels: { enabled: false },
-    grid: {
-        show: true,
-        borderColor: "var(--bg-tertiary)",
-        strokeDashArray: 0,
-        xaxis: { lines: { show: false } },
-        yaxis: { lines: { show: true } },
-    },
-    tooltip: {
-        theme: "light",
-        style: { fontSize: "12px", fontFamily: chartFont },
-    },
-};
+/** Transfer charts start from the shared Analytics chart theme. */
+export const baseChartOptions: ApexOptions = chartOptions();

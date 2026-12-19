@@ -1,15 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useRef } from "react";
-import Text from "@/components/analytics/text";
-import InfoTooltip from "@/components/analytics/info-tooltip";
 import dynamic from "next/dynamic";
-import { RiExpandDiagonalLine } from "react-icons/ri";
-import { GrContract } from "react-icons/gr";
 import { useTheme } from "next-themes";
-import clsx from "clsx";
 import FullscreenOverlay from "@/components/analytics/fullscreen-overlay";
 import { fillDailyMessageVolumePeriod } from "@/lib/analytics/daily-volume";
+import { BLUE, STATUS, chartOptions as themedOptions } from "@/components/analytics/ui/analytics-theme";
+import ChartCardHeader from "@/components/analytics/ui/ChartCardHeader";
+import ExpandButton from "./expand-button";
 
 const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
 
@@ -89,86 +87,27 @@ const DailyPatientFlow = ({ isFullscreen = false, onToggleFullscreen, dailyVolum
 
     const tooltipTheme = resolvedTheme === "dark" || resolvedTheme === "blue" ? "dark" : "light";
 
-    const chartOptions: ApexCharts.ApexOptions = useMemo(() => ({
+    const chartOptions = useMemo(() => themedOptions({
         chart: {
-            type: "bar" as const,
+            type: "bar",
             stacked: true,
-            toolbar: { show: false },
-            zoom: { enabled: false },
-            parentHeightOffset: 0,
             redrawOnParentResize: true,
-            animations: {
-                enabled: !hasMounted.current,
-                speed: 800,
-                dynamicAnimation: { enabled: false },
-            },
+            animations: { enabled: !hasMounted.current, dynamicAnimation: { enabled: false } },
         },
-        colors: ["#2980D3", "#FF5F57"],
-        plotOptions: {
-            bar: {
-                borderRadius: 10,
-                borderRadiusApplication: "end" as const,
-                borderRadiusWhenStacked: "last" as const,
-                columnWidth: "50%",
-            },
-        },
-        dataLabels: { enabled: false },
-        xaxis: {
-            categories: dayLabels,
-            axisBorder: { show: false },
-            axisTicks: { show: false },
-            labels: {
-                style: {
-                    colors: "var(--text-secondary)",
-                    fontSize: "12px",
-                    fontWeight: 500,
-                    fontFamily: "system-ui, -apple-system, sans-serif",
-                },
-            },
-        },
+        // Critical is a state, so it takes the status red; standard is the Helix blue.
+        colors: [BLUE[500], STATUS.critical],
+        plotOptions: { bar: { borderRadiusWhenStacked: "last", columnWidth: "50%" } },
+        xaxis: { categories: dayLabels },
         yaxis: {
             min: 0,
             max: yAxisMax,
             tickAmount: TICK_COUNT,
-            labels: {
-                formatter: (val: number) => Math.round(val).toString(),
-                style: {
-                    colors: "var(--text-secondary)",
-                    fontSize: "12px",
-                    fontWeight: 500,
-                    fontFamily: "system-ui, -apple-system, sans-serif",
-                },
-            },
+            labels: { formatter: (val: number) => Math.round(val).toString() },
         },
-        grid: {
-            show: true,
-            borderColor: "var(--bg-tertiary)",
-            strokeDashArray: 5,
-            padding: {
-                top: 4,
-                right: 8,
-                bottom: 2,
-                left: 14,
-            },
-            xaxis: {
-                lines: { show: false },
-            },
-            yaxis: {
-                lines: { show: true },
-            },
-        },
-        legend: {
-            show: false,
-        },
+        legend: { horizontalAlign: "center" },
         tooltip: {
             theme: tooltipTheme,
-            style: {
-                fontSize: '12px',
-                fontFamily: "system-ui, -apple-system, sans-serif",
-            },
-            y: {
-                formatter: (val: number) => `${Math.round(val).toLocaleString()} messages`,
-            },
+            y: { formatter: (val: number) => `${Math.round(val).toLocaleString()} messages` },
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }), [volKey, yAxisMax, tooltipTheme]);
@@ -192,54 +131,18 @@ const DailyPatientFlow = ({ isFullscreen = false, onToggleFullscreen, dailyVolum
         width?: string;
         height?: string;
     }) => {
-        const cardPadding = isFullscreen
-            ? { padding: 16, boxSizing: "border-box" as const }
-            : { padding: "20px 24px 24px", boxSizing: "border-box" as const };
-
         return (
-            <div
-                className={clsx(
-                    "group bg-primary rounded-[18px] border border-black/[0.08] flex min-w-0 w-full flex-col gap-0 overflow-hidden",
-                    "transition-all duration-500",
-                    !isFullscreen && ""
-                )}
-                style={cardPadding}
-            >
-                {/* Header */}
-                <div className="flex justify-between gap-3">
-                    <div className="flex flex-col gap-1">
-                        <Text variant="body-md-semibold" color="text-primary">
-                            Message Trends
-                        </Text>
-                        <Text variant="body-sm" color="text-secondary">
-                            Critical vs standard messages — last 7 days
-                        </Text>
-                    </div>
-                    <div className="flex items-center gap-2.5">
-                        {/* Expand/Contract button */}
-                        {onToggleFullscreen && (
-                            <div
-                                className={clsx(
-                                    "flex items-center justify-center size-[30px] bg-tertiary rounded-[10px] cursor-pointer",
-                                    "transition-all duration-300",
-                                    "hover:bg-quaternary hover:scale-110"
-                                )}
-                                onClick={onToggleFullscreen}
-                            >
-                                {isFullscreen ? (
-                                    <GrContract className="size-4 text-text-primary" />
-                                ) : (
-                                    <RiExpandDiagonalLine className="size-4 text-text-primary" />
-                                )}
-                            </div>
-                        )}
-                        <InfoTooltip text={infoText} />
-                    </div>
-                </div>
+            <div className="bg-primary rounded-[14px] border border-[rgba(15,23,42,0.08)] flex h-full min-w-0 w-full flex-col overflow-hidden p-4">
+                <ChartCardHeader
+                    title="Message Trends"
+                    subtitle="Critical vs standard messages, last 7 days"
+                    infoText={infoText}
+                    actions={onToggleFullscreen ? <ExpandButton expanded={isFullscreen} onClick={onToggleFullscreen} /> : undefined}
+                />
 
                 {/* Chart — inline padding so inset survives Apex + flex parents */}
                 <div
-                    className="min-w-0 w-full h-[220px] min-[900px]:h-[260px] overflow-hidden"
+                    className="min-w-0 w-full h-[240px] min-[900px]:h-[280px] overflow-hidden"
                     style={{
                         boxSizing: "border-box",
                         paddingTop: 12,
@@ -259,42 +162,6 @@ const DailyPatientFlow = ({ isFullscreen = false, onToggleFullscreen, dailyVolum
                     />
                 </div>
 
-                {/* Legend — horizontal inset from card inline padding only */}
-                <div
-                    className="flex items-center justify-center gap-5"
-                    style={{
-                        boxSizing: "border-box",
-                        paddingTop: 14,
-                        paddingLeft: 0,
-                        paddingRight: 0,
-                        paddingBottom: 0,
-                    }}
-                >
-                    <div className={clsx(
-                        "flex items-center gap-1.5 px-2 py-1 rounded-md",
-                        "transition-all duration-300 cursor-default",
-                        "hover:bg-accent-primary/10"
-                    )}>
-                        <div className={clsx(
-                            "size-2.5 rounded-sm bg-accent-primary",
-                            "transition-transform duration-300",
-                            "group-hover:scale-125"
-                        )} />
-                        <Text variant="body-sm" color="text-primary">Standard</Text>
-                    </div>
-                    <div className={clsx(
-                        "flex items-center gap-1.5 px-2 py-1 rounded-md",
-                        "transition-all duration-300 cursor-default",
-                        "hover:bg-accent-red/10"
-                    )}>
-                        <div className={clsx(
-                            "size-2.5 rounded-sm bg-accent-red",
-                            "transition-transform duration-300",
-                            "group-hover:scale-125"
-                        )} />
-                        <Text variant="body-sm" color="text-primary">Critical</Text>
-                    </div>
-                </div>
             </div>
         )
     }

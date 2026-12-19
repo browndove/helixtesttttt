@@ -7,6 +7,8 @@ import { RiExpandDiagonalLine } from "react-icons/ri";
 import { GrContract } from "react-icons/gr";
 import type { TransferMetricsData } from "@/lib/analytics/transfer-metrics";
 import { TRANSFER_FACILITY_TOP_N } from "./chart-theme";
+import { BLUE } from "@/components/analytics/ui/analytics-theme";
+import ChartCardHeader, { ChartBadge } from "@/components/analytics/ui/ChartCardHeader";
 
 type TransferByFacilityChartProps = {
     data: TransferMetricsData | null;
@@ -15,10 +17,6 @@ type TransferByFacilityChartProps = {
 
 const TransferByFacilityChart = ({ data, loading }: TransferByFacilityChartProps) => {
     const [isMaximized, setIsMaximized] = React.useState(false);
-    const [animatedBars, setAnimatedBars] = React.useState<number[]>([]);
-    const [animatedTotal, setAnimatedTotal] = React.useState(0);
-    const [isVisible, setIsVisible] = React.useState(false);
-
     const rows = React.useMemo(() => {
         const list = [...(data?.transfer_by_counterparty_facility ?? [])];
         list.sort((a, b) => b.total_transfer_requests - a.total_transfer_requests);
@@ -41,61 +39,26 @@ const TransferByFacilityChart = ({ data, loading }: TransferByFacilityChartProps
         [maxValue]
     );
 
-    React.useEffect(() => {
-        setIsVisible(true);
-    }, []);
-
-    React.useEffect(() => {
-        if (!isVisible || loading) return;
-        const duration = 2200;
-        const start = Date.now();
-
-        const animate = () => {
-            const elapsed = Date.now() - start;
-            const progress = Math.min(elapsed / duration, 1);
-            const eased = 1 - Math.pow(1 - progress, 3);
-            setAnimatedBars(rows.map((r) => (r.total_transfer_requests / maxValue) * 100 * eased));
-            setAnimatedTotal(Math.round(total * eased));
-            if (progress < 1) requestAnimationFrame(animate);
-            else {
-                setAnimatedBars(rows.map((r) => (r.total_transfer_requests / maxValue) * 100));
-                setAnimatedTotal(total);
-            }
-        };
-        requestAnimationFrame(animate);
-    }, [isVisible, loading, rows, total, maxValue]);
-
     const chartContent = (isModal: boolean) => (
         <>
-            <div className="flex items-start justify-between">
-                <div className="flex flex-col gap-[2px]">
-                    <Text variant={isModal ? "body-lg-semibold" : "body-md-semibold"} color="text-primary" className="font-bold">
-                        Transfers by Facility
-                    </Text>
-                    <Text variant="body-sm" color="text-secondary">
-                        Counterparty facilities · Selected period
-                    </Text>
-                </div>
-                <div className="flex items-center gap-[10px]">
-                    <div className="rounded-[5px] bg-[#2980D31A] px-[7px] py-[4px]">
-                        <Text variant="body-sm-semibold" color="none" className="text-[#2980D3]">
-                            <span className="tabular-nums">{animatedTotal}</span> Total
-                        </Text>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={() => setIsMaximized(!isModal)}
-                        className="flex size-[30px] cursor-pointer items-center justify-center rounded-[10px] bg-secondary transition-colors hover:bg-tertiary"
-                        title={isModal ? "Close" : "Maximize"}
-                    >
-                        {isModal ? (
-                            <GrContract className="size-4 text-text-primary" />
-                        ) : (
-                            <RiExpandDiagonalLine className="size-4 text-text-primary" />
-                        )}
-                    </button>
-                </div>
-            </div>
+            <ChartCardHeader
+                title="Transfers by Facility"
+                subtitle="Counterparty facilities · Selected period"
+                actions={(
+                    <>
+                        <ChartBadge>{total} Total</ChartBadge>
+                        <button
+                            type="button"
+                            onClick={() => setIsMaximized(!isModal)}
+                            className="flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-text-secondary transition-colors hover:bg-secondary hover:text-text-primary"
+                            title={isModal ? "Close" : "Expand"}
+                            aria-label={isModal ? "Close" : "Expand chart"}
+                        >
+                            {isModal ? <GrContract className="size-3.5" /> : <RiExpandDiagonalLine className="size-4" />}
+                        </button>
+                    </>
+                )}
+            />
             {loading ? (
                 <div className="flex flex-1 items-center justify-center py-16">
                     <div className="h-8 w-8 animate-spin rounded-full border-2 border-accent-primary border-t-transparent" />
@@ -106,18 +69,22 @@ const TransferByFacilityChart = ({ data, loading }: TransferByFacilityChartProps
                 </Text>
             ) : (
                 <>
-                    <div className="flex flex-1 flex-col gap-[18px]">
-                        {rows.map((item, index) => (
-                            <div key={item.counterparty_facility_id} className="flex items-center gap-[10px]">
-                                <Text variant="body-xs" color="text-tertiary" className="w-[100px] shrink-0 truncate" title={item.counterparty_facility_name}>
+                    <div className="flex flex-1 flex-col gap-3">
+                        {rows.map((item) => (
+                            <div
+                                key={item.counterparty_facility_id}
+                                className="flex items-center gap-[10px]"
+                                title={`${item.counterparty_facility_name}: ${item.total_transfer_requests} request${item.total_transfer_requests === 1 ? "" : "s"}`}
+                            >
+                                <Text variant="body-xs" color="text-secondary" className="w-[100px] shrink-0 truncate">
                                     {item.counterparty_facility_name}
                                 </Text>
-                                <div className="h-[25px] flex-1 overflow-hidden rounded-[5px] bg-tertiary">
+                                <div className="h-[14px] flex-1">
                                     <div
-                                        className="h-full rounded-l-[5px] rounded-r-full transition-all duration-100"
+                                        className="h-full rounded-r-[4px] transition-[width] duration-500 ease-out"
                                         style={{
-                                            width: `${animatedBars[index] || 0}%`,
-                                            background: "linear-gradient(90deg, #2980D3 0%, #00A3C8 100%)",
+                                            width: `${Math.max(1, (item.total_transfer_requests / maxValue) * 100)}%`,
+                                            background: BLUE[500],
                                         }}
                                     />
                                 </div>
@@ -141,7 +108,7 @@ const TransferByFacilityChart = ({ data, loading }: TransferByFacilityChartProps
 
     return (
         <>
-            <DashboardCard className="flex h-full flex-col gap-[15px]" padding="lg">
+            <DashboardCard className="flex h-full flex-col gap-4" padding="md">
                 {chartContent(false)}
             </DashboardCard>
             {isMaximized && (
@@ -151,7 +118,7 @@ const TransferByFacilityChart = ({ data, loading }: TransferByFacilityChartProps
                     role="presentation"
                 >
                     <div
-                        className="flex max-h-[90vh] w-full max-w-5xl flex-col gap-[15px] overflow-auto rounded-[20px] bg-primary p-6 shadow-2xl"
+                        className="flex max-h-[90vh] w-full max-w-5xl flex-col gap-4 overflow-auto rounded-[14px] bg-primary p-6 shadow-2xl"
                         onClick={(e) => e.stopPropagation()}
                     >
                         {chartContent(true)}

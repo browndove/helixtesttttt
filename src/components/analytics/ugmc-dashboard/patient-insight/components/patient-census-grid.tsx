@@ -7,7 +7,8 @@ import dynamic from "next/dynamic";
 import { FaTriangleExclamation } from "react-icons/fa6";
 import { RiExpandDiagonalLine } from "react-icons/ri";
 import { GrContract } from "react-icons/gr";
-import { useTheme } from "next-themes";
+import { BLUE, SERIES, STATUS, chartOptions as themedChart } from "@/components/analytics/ui/analytics-theme";
+import ChartCardHeader from "@/components/analytics/ui/ChartCardHeader";
 import FullscreenOverlay from "@/components/analytics/fullscreen-overlay";
 import clsx from "clsx";
 import { buildNiceYAxisScale } from "@/lib/analytics/nice-chart-axis";
@@ -32,9 +33,9 @@ const AlertIcon = () => (
 const PatientSatisfactionScore = ({ data }: { data: any }) => {
 	const satisfactionData = useMemo(
 		() => [
-			{ label: 'Critical Msgs', percentage: data?.critical_messages_rate_percent || 0, color: '#FF5F57', scoreRange: 'Of total messages' },
-			{ label: 'Role Coverage', percentage: data?.role_fill_rate_percent || 0, color: '#00C8B3', scoreRange: 'Of required roles' },
-			{ label: 'Active Users', percentage: data?.active_users_rate_percent || 0, color: '#2980D3', scoreRange: 'Of total staff' },
+			{ label: 'Active Users', percentage: data?.active_users_rate_percent || 0, color: SERIES[0], scoreRange: 'Of total staff' },
+			{ label: 'Critical Msgs', percentage: data?.critical_messages_rate_percent || 0, color: SERIES[1], scoreRange: 'Of total messages' },
+			{ label: 'Role Coverage', percentage: data?.role_fill_rate_percent || 0, color: SERIES[2], scoreRange: 'Of required roles' },
 		],
 		[
 			data?.critical_messages_rate_percent,
@@ -47,61 +48,18 @@ const PatientSatisfactionScore = ({ data }: { data: any }) => {
 	const strokeWidth = 45;
 	const circumference = Math.PI * radius;
 
-	const [animatedScore, setAnimatedScore] = useState(0);
-	const [animatedArc, setAnimatedArc] = useState(0);
-	const [animatedBars, setAnimatedBars] = useState(() => satisfactionData.map(() => 0));
-	const [isVisible, setIsVisible] = useState(false);
-
 	const targetScore = data?.escalation_rate_percent || 0;
-	const targetArcPercent = targetScore / 100;
-
-	useEffect(() => { setIsVisible(true); }, []);
-
-	useEffect(() => {
-		if (!isVisible) return;
-		let cancelled = false;
-		const duration = 2500;
-		const startTime = Date.now();
-		let frame = 0;
-		const animate = () => {
-			if (cancelled) return;
-			const elapsed = Date.now() - startTime;
-			const progress = Math.min(elapsed / duration, 1);
-			const eased = 1 - Math.pow(1 - progress, 3);
-			setAnimatedScore(targetScore * eased);
-			setAnimatedArc(targetArcPercent * eased);
-			setAnimatedBars(satisfactionData.map(item => item.percentage * eased));
-			if (progress < 1) {
-				frame = requestAnimationFrame(animate);
-			} else {
-				setAnimatedScore(targetScore);
-				setAnimatedArc(targetArcPercent);
-				setAnimatedBars(satisfactionData.map(item => item.percentage));
-			}
-		};
-		frame = requestAnimationFrame(animate);
-		return () => {
-			cancelled = true;
-			cancelAnimationFrame(frame);
-		};
-	}, [isVisible, targetScore, targetArcPercent, satisfactionData]);
+	const animatedScore = targetScore;
+	const animatedArc = Math.min(1, Math.max(0, targetScore / 100));
+	const animatedBars = satisfactionData.map(item => item.percentage);
 
 	return (
-		<DashboardCard padding="none" className="flex flex-col" style={{ padding: 18, height: 440, gridColumn: 'span 4' }}>
-			<div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, marginBottom: 16 }}>
-				<Text variant="body-md-semibold" color="text-primary">Escalation Overview</Text>
-				<Text variant="body-sm" color="text-secondary">Summary Profile</Text>
-			</div>
+		<DashboardCard padding="none" className="flex flex-col gap-4" style={{ padding: 16, height: 440, gridColumn: 'span 4' }}>
+			<ChartCardHeader title="Escalation Overview" subtitle="Summary profile" />
 			<div className="flex justify-center items-center relative h-[180px]">
 				<svg width="240" height="140" viewBox="0 0 240 140">
-					<defs>
-						<linearGradient id="donutGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-							<stop offset="0%" stopColor="#00C8B3" />
-							<stop offset="100%" stopColor="#2980D3" />
-						</linearGradient>
-					</defs>
-					<path d="M 30 120 A 90 90 0 0 1 210 120" fill="none" stroke="#2980D31A" strokeWidth={strokeWidth} strokeLinecap="butt" />
-					<path d="M 30 120 A 90 90 0 0 1 210 120" fill="none" stroke="url(#donutGradient)" strokeWidth={strokeWidth} strokeLinecap="butt" strokeDasharray={`${circumference * animatedArc} ${circumference}`} className="transition-all duration-100" />
+					<path d="M 30 120 A 90 90 0 0 1 210 120" fill="none" stroke="rgba(15,23,42,0.06)" strokeWidth={strokeWidth} strokeLinecap="butt" />
+					<path d="M 30 120 A 90 90 0 0 1 210 120" fill="none" stroke={STATUS.critical} strokeWidth={strokeWidth} strokeLinecap="butt" strokeDasharray={`${circumference * animatedArc} ${circumference}`} style={{ transition: 'stroke-dasharray 0.6s ease-out' }} />
 				</svg>
 				<div className="absolute top-[85px] flex flex-col items-center">
 					<AlertIcon />
@@ -118,14 +76,12 @@ const PatientSatisfactionScore = ({ data }: { data: any }) => {
 								<span className="font-medium text-[12px] leading-[100%] text-text-secondary">{item.label}</span>
 							</div>
 							<div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-								<div className="rounded-[6px]" style={{ backgroundColor: `${item.color}1A`, padding: '4px 8px' }}>
-									<span className="font-medium text-[12px] leading-[100%] tabular-nums" style={{ color: item.color }}>{Math.round(animatedBars[index])}%</span>
-								</div>
+								<span className="font-semibold text-[12px] leading-[100%] tabular-nums text-text-primary">{Math.round(animatedBars[index])}%</span>
 								<span className="font-medium text-[12px] leading-[100%] text-text-tertiary">{item.scoreRange}</span>
 							</div>
 						</div>
-						<div className="w-full h-[7px] rounded-full" style={{ backgroundColor: `${item.color}1A` }}>
-							<div className="h-full rounded-full transition-all duration-100" style={{ width: `${animatedBars[index]}%`, backgroundColor: item.color }} />
+						<div className="w-full h-[6px] rounded-full" style={{ backgroundColor: 'rgba(15,23,42,0.06)' }}>
+							<div className="h-full rounded-full transition-[width] duration-500 ease-out" style={{ width: `${Math.min(100, animatedBars[index])}%`, backgroundColor: item.color }} />
 						</div>
 					</div>
 				))}
@@ -135,7 +91,6 @@ const PatientSatisfactionScore = ({ data }: { data: any }) => {
 };
 
 const PatientCensusChart = ({ isFullscreen = false, onToggleFullscreen, data }: { isFullscreen?: boolean; onToggleFullscreen?: () => void; data?: any }) => {
-	const { resolvedTheme } = useTheme();
 	const [activeTab, setActiveTab] = useState<MessageVolumeTab>('all');
 
 	const dailyVolume = useMemo(() => {
@@ -185,68 +140,24 @@ const PatientCensusChart = ({ isFullscreen = false, onToggleFullscreen, data }: 
 	const showMarkers = seriesData.length > 0 && seriesData.length <= 31;
 
 	const chartOptions: ApexCharts.ApexOptions = useMemo(
-		() => ({
-			chart: {
-				type: 'area',
-				toolbar: { show: false },
-				zoom: { enabled: false },
-				animations: {
-					enabled: true,
-					speed: 1200,
-					animateGradually: { enabled: true, delay: 150 },
-				},
-			},
-			colors: ['var(--accent-primary)'],
-			fill: {
-				type: 'gradient',
-				gradient: {
-					shade: 'light',
-					type: 'vertical',
-					shadeIntensity: 0.35,
-					gradientToColors: ['var(--accent-primary)'],
-					inverseColors: false,
-					opacityFrom: 0.45,
-					opacityTo: 0.05,
-					stops: [0, 100],
-				},
-			},
-			stroke: {
-				curve: 'smooth',
-				width: 3,
-				colors: ['var(--accent-primary)'],
-			},
+		() => themedChart({
+			chart: { type: 'area' },
+			// One measure, one blue: a 2px line over a light solid fill.
+			colors: [BLUE[500]],
+			fill: { type: 'solid', opacity: 0.1 },
+			stroke: { curve: 'smooth', width: 2 },
 			markers: {
-				size: showMarkers ? 5 : 0,
-				colors: ['var(--bg-primary)'],
-				strokeColors: 'var(--accent-primary)',
+				size: showMarkers ? 3 : 0,
+				colors: [BLUE[500]],
+				strokeColors: '#fff',
 				strokeWidth: 2,
-				hover: { size: 7 },
+				hover: { size: 6 },
 			},
-			dataLabels: { enabled: false },
-			grid: {
-				show: true,
-				borderColor: 'var(--bg-tertiary)',
-				strokeDashArray: 4,
-				xaxis: { lines: { show: true } },
-				yaxis: { lines: { show: true } },
-				padding: { left: 8, right: 12, top: 4, bottom: 0 },
-			},
+			grid: { padding: { left: 8, right: 12, top: 4, bottom: 0 } },
 			xaxis: {
 				categories,
 				tickAmount: Math.min(6, Math.max(categories.length - 1, 1)),
-				axisBorder: { show: false },
-				axisTicks: { show: false },
-				labels: {
-					rotate: 0,
-					rotateAlways: false,
-					hideOverlappingLabels: true,
-					style: {
-						fontFamily: 'system-ui, -apple-system, sans-serif',
-						fontWeight: 500,
-						fontSize: '11px',
-						colors: 'var(--text-secondary)',
-					},
-				},
+				labels: { rotate: 0, rotateAlways: false, hideOverlappingLabels: true },
 			},
 			yaxis: {
 				min: 0,
@@ -255,12 +166,6 @@ const PatientCensusChart = ({ isFullscreen = false, onToggleFullscreen, data }: 
 				forceNiceScale: false,
 				decimalsInFloat: 0,
 				labels: {
-					style: {
-						fontFamily: 'system-ui, -apple-system, sans-serif',
-						fontWeight: 500,
-						fontSize: '11px',
-						colors: 'var(--text-secondary)',
-					},
 					formatter: (val) => {
 						const step = yAxisScale.step;
 						const snapped = Math.round(val / step) * step;
@@ -271,10 +176,8 @@ const PatientCensusChart = ({ isFullscreen = false, onToggleFullscreen, data }: 
 					},
 				},
 			},
+			legend: { show: false },
 			tooltip: {
-				enabled: true,
-				theme: resolvedTheme === 'dark' || resolvedTheme === 'blue' ? 'dark' : 'light',
-				style: { fontSize: '12px', fontFamily: 'system-ui, -apple-system, sans-serif' },
 				x: {
 					formatter: (_val, opts) => {
 						const row = dailyVolume[opts?.dataPointIndex ?? 0];
@@ -289,7 +192,7 @@ const PatientCensusChart = ({ isFullscreen = false, onToggleFullscreen, data }: 
 				y: { formatter: (val) => `${Math.round(val).toLocaleString()} messages` },
 			},
 		}),
-		[categories, yAxisScale, dailyVolume, resolvedTheme, showMarkers]
+		[categories, yAxisScale, dailyVolume, showMarkers]
 	);
 
 	const chartSeries = [{ name: 'Messages', data: seriesData }];
@@ -303,48 +206,43 @@ const PatientCensusChart = ({ isFullscreen = false, onToggleFullscreen, data }: 
 
 	const chartContent = (
 		<>
-			<div className="flex flex-row items-start justify-between gap-3 mb-4">
-				<div className="flex flex-col gap-1 min-w-0">
-					<Text variant="body-md-semibold" color="text-primary">Message Volume</Text>
-					<Text variant="body-sm" color="text-secondary">
-						All Departments ·{' '}
-						{data?.window_days ? `Last ${data.window_days} Days` : 'Daily Breakdown'}
-					</Text>
-				</div>
-				<div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-					<div className="flex items-center gap-1 rounded-[10px] bg-tertiary p-1">
-						{MESSAGE_TABS.map((tab) => (
+			<ChartCardHeader
+				title="Message Volume"
+				subtitle={<>All departments · {data?.window_days ? `Last ${data.window_days} days` : 'Daily breakdown'}</>}
+				actions={(
+					<>
+						<div className="flex items-center gap-0.5 rounded-[8px] bg-tertiary p-0.5" role="tablist" aria-label="Message type">
+							{MESSAGE_TABS.map((tab) => (
+								<button
+									key={tab.id}
+									type="button"
+									role="tab"
+									aria-selected={activeTab === tab.id}
+									onClick={() => setActiveTab(tab.id)}
+									className={clsx(
+										'h-6 rounded-[6px] border-none cursor-pointer px-2.5 text-[12px] font-semibold leading-none transition-colors',
+										activeTab === tab.id
+											? 'bg-primary text-text-primary shadow-sm'
+											: 'bg-transparent text-text-secondary hover:text-text-primary'
+									)}
+								>
+									{tab.label}
+								</button>
+							))}
+						</div>
+						{onToggleFullscreen && (
 							<button
-								key={tab.id}
 								type="button"
-								onClick={() => setActiveTab(tab.id)}
-								className={clsx(
-									'rounded-[8px] border-none cursor-pointer px-3 py-1.5 text-[12px] font-semibold leading-none transition-colors',
-									activeTab === tab.id
-										? 'bg-accent-primary text-white shadow-sm'
-										: 'bg-transparent text-text-secondary hover:text-text-primary'
-								)}
+								onClick={onToggleFullscreen}
+								className="flex size-7 items-center justify-center rounded-[8px] text-text-secondary cursor-pointer hover:bg-secondary hover:text-text-primary transition-colors"
+								aria-label={isFullscreen ? 'Exit fullscreen' : 'Expand chart'}
 							>
-								{tab.label}
+								{isFullscreen ? <GrContract className="size-3.5" /> : <RiExpandDiagonalLine className="size-4" />}
 							</button>
-						))}
-					</div>
-					{onToggleFullscreen && (
-						<button
-							type="button"
-							onClick={onToggleFullscreen}
-							className="flex size-[30px] items-center justify-center rounded-[10px] bg-secondary cursor-pointer hover:bg-tertiary transition-colors"
-							aria-label={isFullscreen ? 'Exit fullscreen' : 'Expand chart'}
-						>
-							{isFullscreen ? (
-								<GrContract className="size-4 text-text-primary" />
-							) : (
-								<RiExpandDiagonalLine className="size-4 text-text-primary" />
-							)}
-						</button>
-					)}
-				</div>
-			</div>
+						)}
+					</>
+				)}
+			/>
 			<div className="flex-1 w-full min-h-0">
 				{dailyVolume.length > 0 ? (
 					<Chart options={chartOptions} series={chartSeries} type="area" height={chartHeight} width="100%" />
@@ -362,13 +260,13 @@ const PatientCensusChart = ({ isFullscreen = false, onToggleFullscreen, data }: 
 	if (isFullscreen) {
 		return (
 			<FullscreenOverlay onClose={() => onToggleFullscreen?.()}>
-				<div className="bg-primary rounded-[18px] w-full max-w-6xl max-h-[90vh] overflow-auto" style={{ padding: 24 }}>{chartContent}</div>
+				<div className="bg-primary rounded-[14px] w-full max-w-6xl max-h-[90vh] overflow-auto flex flex-col gap-4" style={{ padding: 24 }}>{chartContent}</div>
 			</FullscreenOverlay>
 		);
 	}
 
 	return (
-		<DashboardCard padding="none" className="flex flex-col" style={{ padding: 18, height: 440, gridColumn: 'span 8' }}>{chartContent}</DashboardCard>
+		<DashboardCard padding="none" className="flex flex-col gap-4" style={{ padding: 16, height: 440, gridColumn: 'span 8' }}>{chartContent}</DashboardCard>
 	);
 };
 

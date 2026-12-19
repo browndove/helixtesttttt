@@ -30,9 +30,9 @@ const DashboardCard: React.FC<DashboardCardProps> = ({
         <div
             {...rest}
             className={clsx(
-                "bg-primary rounded-[18px] border border-black/[0.08]",
+                "bg-primary rounded-[14px] border border-[rgba(15,23,42,0.08)]",
                 "transition-[border-color,background-color] duration-200 ease-out",
-                "hover:border-black/[0.12]",
+                "hover:border-[rgba(15,23,42,0.14)]",
                 borderColor && `border border-[${borderColor}]`,
                 className
             )}

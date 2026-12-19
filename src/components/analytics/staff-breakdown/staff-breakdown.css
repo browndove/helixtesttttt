@@ -1,0 +1,218 @@
+/* Analytics → Staffing & Coverage: "Who the users are". Matches the shared chart cards:
+   grey stat tiles (as on Call Insight), the Message Volume segmented switch, bars on a light track. */
+
+.sb-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.sb-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+}
+
+.sb-tile__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-tile__label i {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.sb-tile__value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-tile__value small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+/* Segmented switch, same as Message Volume's All / Critical / Standard */
+.sb-switch {
+  display: flex;
+  align-self: flex-start;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+  scrollbar-width: none;
+}
+
+.sb-switch::-webkit-scrollbar {
+  display: none;
+}
+
+.sb-switch button {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.sb-switch button:hover {
+  color: var(--text-primary);
+}
+
+.sb-switch button.is-on {
+  background: var(--bg-primary, #fff);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.sb-switch button:focus-visible {
+  outline: 2px solid #2980d3;
+  outline-offset: 1px;
+}
+
+/* Donut + legend list (like Calls by Department and Message Volume Breakdown) */
+.sb-donut {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: center;
+  gap: 32px;
+  padding: 4px 0;
+}
+
+.sb-donut__chart {
+  position: relative;
+  width: 200px;
+  height: 200px;
+}
+
+.sb-donut__center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.sb-donut__center b {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-donut__center span {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.sb-legend {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px 24px;
+  max-width: 440px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sb-legend.is-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 860px;
+}
+
+.sb-legend li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto 40px;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-legend li:hover {
+  background: var(--bg-secondary);
+}
+
+.sb-legend li > i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.sb-legend__label {
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-legend li.is-unspecified .sb-legend__label {
+  color: var(--text-secondary);
+}
+
+.sb-legend b {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sb-legend small {
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+.sb-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+  .sb-donut {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+
+  .sb-legend,
+  .sb-legend.is-two-col {
+    width: 100%;
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

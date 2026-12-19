@@ -1,16 +1,15 @@
 "use client";
 
 import * as React from "react";
-import Text from "@/components/analytics/text";
 import DashboardCard from "@/components/analytics/ugmc-dashboard/shared/dashboard-card";
 import clsx from "clsx";
+import ChartCardHeader, { ChartBadge } from "@/components/analytics/ui/ChartCardHeader";
 
 type RoleAssignment = {
     role_id?: string;
     department: string;
     roleName: string;
     priority: string;
-    priorityColor: string;
     filled: boolean;
 };
 
@@ -25,7 +24,6 @@ const ClaimsOwedByDepartment: React.FC<{ data?: any; onEditRole?: (role: any) =>
             department: role.department_name,
             roleName: role.role_name,
             priority: role.priority === "critical" ? "Critical" : "Standard",
-            priorityColor: role.priority === "critical" ? "var(--accent-red)" : "var(--accent-green)",
             filled: role.filled
         }));
 
@@ -45,58 +43,56 @@ const ClaimsOwedByDepartment: React.FC<{ data?: any; onEditRole?: (role: any) =>
 
         return selected.slice(0, 5);
     }, [data]);
+    const th = "px-3 py-2.5 text-left text-[11.5px] font-semibold text-text-secondary";
+    const td = "px-3 py-2.5 text-[12.5px]";
     return (
-        <DashboardCard className="flex flex-col flex-1 h-full" padding="none" style={{ padding: 20, gap: 15 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <Text variant="body-md-semibold" color="text-primary" className="font-bold">Role Assignment Status</Text>
-                <Text variant="body-sm" color="text-secondary">Across all departments</Text>
-            </div>
-            <div className="flex-1 overflow-x-auto flex flex-col">
-                <div className="flex-1 border border-tertiary rounded-[10px] overflow-hidden">
-                    <table className="w-full" style={{ tableLayout: "fixed" }}>
-                        <colgroup>
-                            <col style={{ width: "25%" }} />
-                            <col style={{ width: "25%" }} />
-                            <col style={{ width: "25%" }} />
-                            <col style={{ width: "25%" }} />
-                        </colgroup>
-                        <thead>
-                            <tr className="bg-secondary border-b border-tertiary">
-                                <th className="text-left" style={{ padding: '16px 12px' }}><Text variant="body-md-semibold" color="text-primary" className="font-bold">Department</Text></th>
-                                <th className="text-left" style={{ padding: '16px 12px' }}><Text variant="body-md-semibold" color="text-primary" className="font-bold">Role Name</Text></th>
-                                <th className="text-left" style={{ padding: '16px 12px' }}><Text variant="body-md-semibold" color="text-primary" className="font-bold">Priority</Text></th>
-                                <th className="text-left" style={{ padding: '16px 12px' }}><Text variant="body-md-semibold" color="text-primary" className="font-bold">Status</Text></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {roleAssignments.map((role, index) => {
-                                const priorityBgColor = role.priorityColor === "var(--accent-red)" ? "rgba(248, 81, 73, 0.1)" : "rgba(63, 185, 80, 0.1)";
-                                const statusColor = role.filled ? "var(--accent-green)" : "var(--accent-red)";
-                                const statusBgColor = role.filled ? "rgba(63, 185, 80, 0.1)" : "rgba(248, 81, 73, 0.1)";
-                                return (
+        <DashboardCard className="flex h-full flex-col" padding="none" style={{ padding: 16, gap: 14 }}>
+            <ChartCardHeader title="Role Assignment Status" subtitle="Across all departments" />
+            {roleAssignments.length === 0 ? (
+                <p className="m-0 py-8 text-center text-[12px] text-text-secondary">No roles to show for this period.</p>
+            ) : (
+                <div className="flex-1 overflow-x-auto">
+                    <div className="overflow-hidden rounded-[10px] border border-tertiary">
+                        <table className="w-full" style={{ tableLayout: "fixed" }}>
+                            <colgroup>
+                                <col style={{ width: "28%" }} />
+                                <col style={{ width: "32%" }} />
+                                <col style={{ width: "20%" }} />
+                                <col style={{ width: "20%" }} />
+                            </colgroup>
+                            <thead>
+                                <tr className="border-b border-tertiary bg-secondary">
+                                    <th className={th}>Department</th>
+                                    <th className={th}>Role</th>
+                                    <th className={th}>Priority</th>
+                                    <th className={th}>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {roleAssignments.map((role, index) => (
                                     <tr
                                         key={role.role_id || role.roleName}
                                         className={clsx(
-                                            `${index % 2 === 1 ? "bg-secondary" : ""} ${index < roleAssignments.length - 1 ? "border-b border-tertiary" : ""}`,
-                                            "cursor-pointer hover:bg-secondary/50 transition-colors"
+                                            index < roleAssignments.length - 1 && "border-b border-tertiary",
+                                            onEditRole && "cursor-pointer transition-colors hover:bg-secondary/60"
                                         )}
                                         onClick={() => onEditRole?.(role)}
                                     >
-                                        <td style={{ padding: '16px 12px' }}><Text variant="body-sm" color="text-primary">{role.department}</Text></td>
-                                        <td style={{ padding: '16px 12px' }}><Text variant="body-sm" color="accent-primary">{role.roleName}</Text></td>
-                                        <td style={{ padding: '16px 12px' }}>
-                                            <span className="text-[14px] font-semibold rounded-[4px]" style={{ color: role.priorityColor, backgroundColor: priorityBgColor, padding: '4px 8px' }}>{role.priority}</span>
+                                        <td className={clsx(td, "truncate text-text-primary")} title={role.department}>{role.department}</td>
+                                        <td className={clsx(td, "truncate font-medium text-text-primary")} title={role.roleName}>{role.roleName}</td>
+                                        <td className={td}>
+                                            <ChartBadge tone={role.priority === "Critical" ? "critical" : "neutral"}>{role.priority}</ChartBadge>
                                         </td>
-                                        <td style={{ padding: '16px 12px' }}>
-                                            <span className="text-[14px] font-semibold rounded-[4px]" style={{ color: statusColor, backgroundColor: statusBgColor, padding: '4px 8px' }}>{role.filled ? 'Filled' : 'Unfilled'}</span>
+                                        <td className={td}>
+                                            <ChartBadge tone={role.filled ? "good" : "warning"}>{role.filled ? "Filled" : "Unfilled"}</ChartBadge>
                                         </td>
                                     </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
-            </div>
+            )}
         </DashboardCard>
     );
 };

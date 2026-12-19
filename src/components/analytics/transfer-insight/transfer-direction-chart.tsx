@@ -4,7 +4,8 @@ import dynamic from "next/dynamic";
 import Text from "@/components/analytics/text";
 import DashboardCard from "@/components/analytics/safety-reports/dashboard-card";
 import type { TransferMetricsData } from "@/lib/analytics/transfer-metrics";
-import { baseChartOptions } from "./chart-theme";
+import { CHART_FONT, SERIES, chartOptions } from "@/components/analytics/ui/analytics-theme";
+import ChartCardHeader from "@/components/analytics/ui/ChartCardHeader";
 
 const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
 
@@ -18,28 +19,21 @@ const TransferDirectionChart = ({ data, loading }: TransferDirectionChartProps) 
     const outbound = data?.transfer_requests_outbound ?? 0;
     const total = inbound + outbound;
 
-    const options: ApexCharts.ApexOptions = {
-        ...baseChartOptions,
-        chart: { ...baseChartOptions.chart, type: "donut" },
-        colors: ["#2980D3", "#00C8B3"],
+    const options: ApexCharts.ApexOptions = chartOptions({
+        chart: { type: "donut" },
+        colors: [SERIES[0], SERIES[1]],
         labels: ["Inbound", "Outbound"],
         plotOptions: {
             pie: {
                 donut: {
-                    size: "72%",
                     labels: {
                         show: true,
-                        name: { fontFamily: "system-ui, -apple-system, sans-serif", fontSize: "11px" },
-                        value: {
-                            fontFamily: "system-ui, -apple-system, sans-serif",
-                            fontSize: "18px",
-                            fontWeight: 700,
-                            formatter: (val) => String(val),
-                        },
+                        name: { fontFamily: CHART_FONT, fontSize: "11px", color: "var(--text-secondary)" },
+                        value: { fontFamily: CHART_FONT, fontSize: "20px", fontWeight: 700, color: "var(--text-primary)", formatter: (val) => String(val) },
                         total: {
                             show: true,
                             label: "Total",
-                            fontFamily: "system-ui, -apple-system, sans-serif",
+                            fontFamily: CHART_FONT,
                             fontSize: "11px",
                             color: "var(--text-secondary)",
                             formatter: () => String(total),
@@ -48,26 +42,14 @@ const TransferDirectionChart = ({ data, loading }: TransferDirectionChartProps) 
                 },
             },
         },
-        legend: {
-            show: true,
-            position: "bottom",
-            fontFamily: "system-ui, -apple-system, sans-serif",
-            fontSize: "11px",
-            labels: { colors: "var(--text-secondary)" },
-        },
-        stroke: { width: 0 },
-    };
+        legend: { position: "bottom", horizontalAlign: "center" },
+        // A thin surface-coloured gap between slices.
+        stroke: { width: 2, colors: ["var(--bg-primary, #fff)"] },
+    });
 
     return (
-        <DashboardCard className="flex h-full flex-col gap-3" padding="lg">
-            <div className="flex flex-col gap-[2px]">
-                <Text variant="body-md-semibold" color="text-primary" className="font-bold">
-                    Transfer Direction
-                </Text>
-                <Text variant="body-sm" color="text-secondary">
-                    Inbound vs outbound · Selected period
-                </Text>
-            </div>
+        <DashboardCard className="flex h-full flex-col gap-4" padding="md">
+            <ChartCardHeader title="Transfer Direction" subtitle="Inbound vs outbound · Selected period" />
             <div className="flex min-h-[220px] flex-1 items-center justify-center">
                 {loading ? (
                     <div className="h-8 w-8 animate-spin rounded-full border-2 border-accent-primary border-t-transparent" />

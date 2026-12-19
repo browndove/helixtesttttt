@@ -59,12 +59,21 @@ export function headcountKpis(active: ActiveUsers, to: string): HeadcountKpi[] {
 
 /* ── Who uses what (feature_overlap) ───────────────────────── */
 
-/** How many combinations the UpSet chart shows. */
-const TOP_COMBOS = 10;
-
 /** Tooltip lines, each a label and its value. */
 type Tip = { x: number; y: number; rows: Array<[string, string]> };
 
+/** 92.3%, 75%: one decimal unless it's a whole number. */
+const fmtPct1 = (pct: number) => {
+    const r = Math.round(pct * 10) / 10;
+    return `${Number.isInteger(r) ? r : r.toFixed(1)}%`;
+};
+
+/**
+ * Who uses what, from GET /feature-usage-metrics → feature_overlap:
+ * 1. headline cards, 2. how many features people use (breadth[] bands),
+ * 3. features used together (by_feature[].also_uses; the diagonal is the feature's own users),
+ * 4. per-feature depth table. Rows keep the order by_feature[] is returned in.
+ */
 export function WhoUsesWhatPanel({ overlap, colorFor }: { overlap: FeatureOverlap; colorFor: (id: string) => string }) {
     const [tip, setTip] = useState<Tip | null>(null);
     const showTip = (el: HTMLElement, rows: Array<[string, string]>) => {
@@ -73,54 +82,28 @@ export function WhoUsesWhatPanel({ overlap, colorFor }: { overlap: FeatureOverla
     };
 
     const total = overlap.users_with_any_feature;
-    const reach = useMemo(
-        () => [...overlap.by_feature].filter(f => f.users > 0).sort((x, y) => y.users - x.users || x.label.localeCompare(y.label)),
-        [overlap.by_feature],
-    );
-    const maxReach = Math.max(1, ...reach.map(f => f.users));
-    const reachTicks = niceTicks(maxReach);
-    const reachTop = reachTicks[reachTicks.length - 1];
-
-    const combos = useMemo(
-        () => [...overlap.combinations].sort((x, y) => y.users - x.users).slice(0, TOP_COMBOS),
-        [overlap.combinations],
-    );
-    const maxCombo = Math.max(1, ...combos.map(c => c.users));
-    // Matrix rows: features that appear in the shown combinations, most-used first.
-    const matrixRows = useMemo(() => {
-        const inCombos = new Set(combos.flatMap(c => c.features));
-        const labelOf = new Map<string, string>();
-        for (const c of combos) c.features.forEach((id, i) => labelOf.set(id, c.labels[i]));
-        const order = new Map(reach.map((f, i) => [f.id, i]));
-        return [...inCombos]
-            .map(id => ({ id, label: reach.find(f => f.id === id)?.label || labelOf.get(id) || id }))
-            .sort((x, y) => (order.get(x.id) ?? 999) - (order.get(y.id) ?? 999));
-    }, [combos, reach]);
-
-    // Every count from 1 to the highest seen, so gaps in the distribution read as gaps.
-    const perUser = useMemo(() => {
-        const byCount = new Map(overlap.features_per_user.map(r => [r.features, r.users]));
-        const top = Math.max(0, ...overlap.features_per_user.map(r => r.features));
-        return Array.from({ length: top }, (_, i) => ({ features: i + 1, users: byCount.get(i + 1) ?? 0 }));
-    }, [overlap.features_per_user]);
-    const maxPerUser = Math.max(1, ...perUser.map(r => r.users));
-
-    const comboName = (c: { labels: string[] }) => c.labels.join(' + ');
-
-    const hasEngagement = reach.some(f => f.opens !== null);
-    // "Also uses": rows and columns are the features people used, most-used first.
-    const hasAlsoUses = reach.some(f => f.also_uses.length > 0);
-    const alsoPct = useMemo(() => new Map(reach.map(f => [f.id, new Map(f.also_uses.map(a => [a.id, a]))])), [reach]);
-    const breadthTotal = overlap.breadth.reduce((sum, b) => sum + b.users, 0);
+    // Features someone used, in the order the backend returns them (a fixed order).
+    const features = useMemo(() => overlap.by_feature.filter(f => f.users > 0), [overlap.by_feature]);
+    const alsoBy = useMemo(() => new Map(features.map(f => [f.id, new Map(f.also_uses.map(a => [a.id, a]))])), [features]);
     const maxBreadth = Math.max(1, ...overlap.breadth.map(b => b.users));
+    const hasDepth = features.some(f => f.opens !== null);
+    const combos = useMemo(() => [...overlap.combinations].sort((x, y) => y.users - x.users), [overlap.combinations]);
 
     const dash = '–';
+    const opensSub = [
+        overlap.median_opens_per_user !== null ? 'median' : '',
+        overlap.opens_per_user !== null ? `${fmtNum(overlap.opens_per_user)} average` : '',
+    ].filter(Boolean).join(' · ');
     const headline: Array<{ label: string; value: string; sub?: string; info: string }> = [
-        { label: 'People using features', value: fmtInt(total), info: 'Different people who used at least one Helix feature in this period. Each person counts once.' },
-        { label: 'Using 2 or more', value: fmtPct(overlap.multi_feature_pct), sub: people(overlap.multi_feature_users), info: 'People who used two or more different features, as a share of everyone who used one.' },
-        { label: 'Features per person', value: overlap.median_features_per_user === null ? dash : fmtNum(overlap.median_features_per_user), sub: 'median', info: 'Different features used by the middle person. Half used this many or fewer.' },
-        { label: 'Opens per person', value: overlap.median_opens_per_user === null ? dash : fmtNum(overlap.median_opens_per_user), sub: 'median', info: 'Feature opens by the middle person. One heavy user doesn’t move it. For Ask Nexa, each question counts as an open.' },
-        { label: 'Opens per person', value: overlap.opens_per_user === null ? dash : fmtNum(overlap.opens_per_user), sub: 'average', info: 'All feature opens divided by the people who used a feature. A few heavy users pull this up.' },
+        { label: 'People using features', value: fmtInt(total), info: 'Different people who used at least one Helix feature in this period. Each person counts once, so this isn’t the sum of each feature’s users.' },
+        { label: 'Use 2+ features', value: fmtPct1(overlap.multi_feature_pct), sub: `(${people(overlap.multi_feature_users)})`, info: 'People who used two or more different features, as a share of everyone who used one.' },
+        { label: 'Features per person', value: overlap.median_features_per_user === null ? dash : fmtNum(overlap.median_features_per_user), sub: '(median)', info: 'Different features used by the middle person. Half used this many or fewer.' },
+        {
+            label: 'Opens per person',
+            value: overlap.median_opens_per_user === null ? (overlap.opens_per_user === null ? dash : fmtNum(overlap.opens_per_user)) : fmtNum(overlap.median_opens_per_user),
+            sub: opensSub || undefined,
+            info: 'Feature opens by the middle person; the average is pulled up by a few heavy users. For Ask Nexa, each question counts as an open.',
+        },
     ];
 
     return (
@@ -131,103 +114,119 @@ export function WhoUsesWhatPanel({ overlap, colorFor }: { overlap: FeatureOverla
                         Who uses what
                         <InfoTooltip text="Counts different people, across all features at once. Feature user counts can’t be added up, because the same person can use several features." />
                     </h2>
-                    <p>How many people used Helix features, and how many different ones each person used.</p>
+                    <p>How many people used Helix features, how many each person used, and which features go together.</p>
                 </div>
             </header>
 
-            {total > 0 && (
-                <dl className="ui-heads">
-                    {headline.map(h => (
-                        <div key={h.label}>
-                            <dt>{h.label}<InfoTooltip text={h.info} /></dt>
-                            <dd>{h.value}{h.sub && <small>{h.sub}</small>}</dd>
-                        </div>
-                    ))}
-                </dl>
-            )}
-
-            {total === 0 ? (
+            {total === 0 || features.length === 0 ? (
                 <div className="fx-panel__body"><p className="fx-empty">No one used a feature in this period.</p></div>
             ) : (
-                <div className="ui-who__grid">
-                    {/* 1. Per feature: only this vs also others */}
-                    <div className="ui-who__block ui-who__reach">
-                        <div className="ui-who__block-head">
-                            <h3>Each feature’s users</h3>
-                            <span className="ui-who__legend">
-                                <i className="is-only" /> Only this feature
-                                <i className="is-also" /> Also used others
-                            </span>
-                        </div>
-                        <ul className="ui-reach">
-                            {reach.map(f => {
-                                const value = `${fmtInt(f.also_others)} of ${fmtInt(f.users)} ${f.label} users (${fmtPct(f.also_others_pct)}) also used other features`;
-                                const title = f.only_this > 0 ? `${people(f.only_this)} used only ${f.label}` : `No one used only ${f.label}`;
-                                const rows: Array<[string, string]> = [
-                                    ['Feature', f.label],
-                                    ['People', fmtInt(f.users)],
-                                    ['Also used others', `${fmtInt(f.also_others)} (${fmtPct(f.also_others_pct)})`],
-                                    ['Only this feature', fmtInt(f.only_this)],
-                                ];
-                                return (
-                                    <li
-                                        key={f.id}
-                                        tabIndex={0}
-                                        aria-label={`${value}. ${title}.`}
-                                        onMouseEnter={e => showTip(e.currentTarget.querySelector('.fx-hbar__plot') as HTMLElement || e.currentTarget, rows)}
-                                        onFocus={e => showTip(e.currentTarget, rows)}
-                                        onBlur={() => setTip(null)}
-                                    >
-                                        <span className="ui-reach__name"><i className="fx-dot" style={{ background: colorFor(f.id) }} aria-hidden /><span>{f.label}</span></span>
-                                        <span className="fx-hbar">
-                                            <span className="fx-hbar__plot has-grid" style={{ ['--fx-ticks' as string]: reachTicks.length - 1 }}>
-                                                <span className="fx-hbar__mark ui-reach__bar" style={{ width: `${(f.users / reachTop) * 100}%`, ['--ui-feature' as string]: colorFor(f.id) }}>
-                                                    {f.only_this > 0 && <span className="is-only" style={{ flexGrow: f.only_this }} />}
-                                                    {f.also_others > 0 && <span className="is-also" style={{ flexGrow: f.also_others }} />}
-                                                </span>
-                                                <span className="fx-hbar__val">{fmtInt(f.users)}</span>
-                                            </span>
-                                        </span>
-                                    </li>
-                                );
-                            })}
-                            <li className="ui-reach__axis" aria-hidden>
-                                <span />
-                                <span className="fx-hbar">
-                                    <span className="fx-haxis">
-                                        {reachTicks.map(t => <i key={t} style={{ left: `${(t / reachTop) * 100}%` }}>{fmtInt(t)}</i>)}
-                                        <em>People</em>
-                                    </span>
-                                </span>
-                            </li>
-                        </ul>
-                    </div>
+                <>
+                    {/* 1. Headline cards */}
+                    <dl className="ui-heads">
+                        {headline.map(h => (
+                            <div key={h.label}>
+                                <dt>{h.label}<InfoTooltip text={h.info} /></dt>
+                                <dd>{h.value}{h.sub && <small>{h.sub}</small>}</dd>
+                            </div>
+                        ))}
+                    </dl>
 
-                    {/* 4. Features per person: breadth bands */}
-                    {(breadthTotal > 0 || perUser.length > 0) && (
+                    <div className="ui-who__grid">
+                        {/* 4. Per-feature depth */}
+                        <div className="ui-who__block">
+                            <div className="ui-who__block-head">
+                                <h3>How each feature is used</h3>
+                                <span className="ui-who__note">Medians use the middle person, so one heavy user doesn’t move them.</span>
+                            </div>
+                            {hasDepth ? (
+                                <div className="ui-engage-wrap">
+                                    <table className="fx-table ui-engage">
+                                        <thead>
+                                            <tr>
+                                                <th scope="col" className="ui-engage__feature">Feature</th>
+                                                <th scope="col" className="is-num">People</th>
+                                                <th scope="col" className="is-num">
+                                                    <span className="ui-engage__th">Opens<InfoTooltip text="Times the feature was opened. For Ask Nexa, questions asked." /></span>
+                                                </th>
+                                                <th scope="col" className="is-num">Median opens per user</th>
+                                                <th scope="col" className="is-num">
+                                                    <span className="ui-engage__th">Heaviest user’s share<InfoTooltip text="The share of this feature’s opens made by its single heaviest user. Flagged over 50%: one person drives most of its use." /></span>
+                                                </th>
+                                                <th scope="col" className="ui-engage__back">
+                                                    <span className="ui-engage__th">Came back (2+ days)<InfoTooltip text="Users who used it on 2 or more different days, as a share of its users." /></span>
+                                                </th>
+                                                <th scope="col" className="is-num">Only uses this</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {features.map(f => {
+                                                const share = f.top_user_share_pct;
+                                                const concentrated = share !== null && share > CONCENTRATED_PCT && f.users > 1;
+                                                return (
+                                                    <tr key={f.id}>
+                                                        <th scope="row" title={f.label}>
+                                                            <i className="fx-dot" style={{ background: colorFor(f.id) }} aria-hidden />
+                                                            <span>{f.label}</span>
+                                                        </th>
+                                                        <td className="is-num">{fmtInt(f.users)}</td>
+                                                        <td className="is-num">{f.opens === null ? dash : fmtInt(f.opens)}</td>
+                                                        <td className="is-num">{f.median_opens === null ? dash : fmtNum(f.median_opens)}</td>
+                                                        <td className="is-num">
+                                                            {share === null ? dash : (
+                                                                <span
+                                                                    className={clsx('ui-engage__top', concentrated && 'is-flag')}
+                                                                    title={f.top_user_opens !== null ? `Their heaviest user opened it ${fmtInt(f.top_user_opens)} times` : undefined}
+                                                                >
+                                                                    {concentrated && <span className="material-icons-round" aria-hidden>error_outline</span>}
+                                                                    {fmtPct1(share)}
+                                                                </span>
+                                                            )}
+                                                        </td>
+                                                        <td>
+                                                            {f.repeat_users_pct === null ? dash : (
+                                                                <span className="ui-engage__back-cell" title={`${people(f.repeat_users ?? 0)} of ${fmtInt(f.users)} used it on 2+ days`}>
+                                                                    <span className="ui-engage__meter"><span style={{ width: `${Math.min(100, f.repeat_users_pct)}%`, background: colorFor(f.id) }} /></span>
+                                                                    <b>{fmtPct1(f.repeat_users_pct)}</b>
+                                                                </span>
+                                                            )}
+                                                        </td>
+                                                        <td className="is-num">{fmtInt(f.only_this)}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            ) : (
+                                <p className="fx-empty">Depth figures aren’t available for this period.</p>
+                            )}
+                        </div>
+
+                        {/* 2. How many features people use */}
                         <div className="ui-who__block ui-who__perperson">
                             <div className="ui-who__block-head">
                                 <h3>How many features people use</h3>
                             </div>
-                            {breadthTotal > 0 ? (
+                            {overlap.breadth.length > 0 ? (
                                 <>
                                     <div className="ui-hist ui-hist--bands" role="list" style={{ ['--ui-hist-n' as string]: overlap.breadth.length }}>
                                         {overlap.breadth.map(b => {
                                             const name = `${b.label} feature${b.max === 1 ? '' : 's'}`;
-                                            const rows: Array<[string, string]> = [['Used', name], ['People', `${fmtInt(b.users)} (${fmtPct(b.pct)})`]];
+                                            const rows: Array<[string, string]> = [['Used', name], ['People', `${fmtInt(b.users)} (${fmtPct1(b.pct)})`]];
                                             return (
                                                 <div
                                                     key={b.label}
                                                     className="ui-hist__col"
                                                     role="listitem"
                                                     tabIndex={0}
-                                                    aria-label={`${people(b.users)} (${fmtPct(b.pct)}) used ${name}`}
+                                                    aria-label={`${people(b.users)} (${fmtPct1(b.pct)}) used ${name}`}
                                                     onMouseEnter={e => showTip(e.currentTarget.querySelector('.ui-hist__bar') as HTMLElement || e.currentTarget, rows)}
                                                     onFocus={e => showTip(e.currentTarget, rows)}
                                                     onBlur={() => setTip(null)}
                                                 >
                                                     <span className="ui-hist__plot">
-                                                        <span className="ui-hist__value">{fmtInt(b.users)}<small>{fmtPct(b.pct)}</small></span>
+                                                        <span className="ui-hist__value">{fmtInt(b.users)}<small>{fmtPct1(b.pct)}</small></span>
                                                         <span className={clsx('ui-hist__bar', b.users === 0 && 'is-zero')} style={{ height: `${(b.users / maxBreadth) * 100}%` }} />
                                                     </span>
                                                     <span className="ui-hist__label">{b.label}</span>
@@ -238,211 +237,101 @@ export function WhoUsesWhatPanel({ overlap, colorFor }: { overlap: FeatureOverla
                                     <p className="ui-hist__axis">Different features used</p>
                                 </>
                             ) : (
-                                <>
-                                    <div className="ui-hist" role="list" style={{ ['--ui-hist-n' as string]: perUser.length }}>
-                                        {perUser.map(row => (
-                                            <div
-                                                key={row.features}
-                                                className="ui-hist__col"
-                                                role="listitem"
-                                                title={`${people(row.users)} used ${row.features} feature${row.features === 1 ? '' : 's'}`}
-                                            >
-                                                <span className="ui-hist__plot">
-                                                    <span className="ui-hist__value">{row.users > 0 ? fmtInt(row.users) : ''}</span>
-                                                    <span className={clsx('ui-hist__bar', row.users === 0 && 'is-zero')} style={{ height: `${(row.users / maxPerUser) * 100}%` }} />
-                                                </span>
-                                                <span className="ui-hist__label">{row.features}</span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                    <p className="ui-hist__axis">Features used</p>
-                                </>
+                                <p className="fx-empty">Not available for this period.</p>
                             )}
                         </div>
-                    )}
+                    </div>
 
-                    {/* 2. How deeply each feature is used */}
-                    {hasEngagement && (
-                        <div className="ui-who__block ui-who__wide">
-                            <div className="ui-who__block-head">
-                                <h3>How each feature is used</h3>
-                                <span className="ui-who__note">The median is the middle person, so one heavy user doesn’t move it.</span>
-                            </div>
-                            <div className="ui-engage-wrap">
-                                <table className="fx-table ui-engage">
-                                    <thead>
-                                        <tr>
-                                            <th scope="col" className="ui-engage__feature">Feature</th>
-                                            <th scope="col" className="is-num">People</th>
-                                            <th scope="col" className="is-num">Opens</th>
-                                            <th scope="col" className="is-num">
-                                                <span className="ui-engage__th">Median per person<InfoTooltip text="Opens by the middle user of this feature. For Ask Nexa, questions." /></span>
+                    {/* 3. Features used together */}
+                    <div className="ui-who__block ui-who__also">
+                        <div className="ui-who__block-head">
+                            <h3>Features used together</h3>
+                            <span className="ui-who__note">Read across a row: of that feature’s users, the share who also use the column’s feature. Not symmetric.</span>
+                        </div>
+                        <div className="ui-also-scroll">
+                            <table className="ui-also">
+                                <thead>
+                                    <tr>
+                                        <th scope="col" className="ui-also__corner"><span>Users of ↓ also use →</span></th>
+                                        {features.map(col => (
+                                            <th key={col.id} scope="col" className="ui-also__col" title={col.label}>
+                                                <span><i className="fx-dot" style={{ background: colorFor(col.id) }} aria-hidden />{col.label}</span>
                                             </th>
-                                            <th scope="col" className="is-num">
-                                                <span className="ui-engage__th">Heaviest user<InfoTooltip text="Opens by the single heaviest user, and their share of all this feature’s opens. Flagged when one person makes up half or more." /></span>
+                                        ))}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {features.map(row => (
+                                        <tr key={row.id}>
+                                            <th scope="row" className="ui-also__row" title={`${row.label}: ${people(row.users)}`}>
+                                                <i className="fx-dot" style={{ background: colorFor(row.id) }} aria-hidden />
+                                                <span>{row.label}</span>
+                                                <small>{fmtInt(row.users)}</small>
                                             </th>
-                                            <th scope="col" className="ui-engage__back">
-                                                <span className="ui-engage__th">Came back<InfoTooltip text="People who used it on 2 or more different days, as a share of its users." /></span>
-                                            </th>
+                                            {features.map(col => {
+                                                // also_uses never lists a feature with itself: the diagonal is all of its users.
+                                                const self = col.id === row.id;
+                                                const pair = self ? null : alsoBy.get(row.id)?.get(col.id);
+                                                const pct = self ? 100 : pair?.pct ?? 0; // a missing pair is 0, not "no data"
+                                                const n = self ? row.users : pair?.users ?? 0;
+                                                const text = self
+                                                    ? `All ${fmtInt(n)} ${row.label} users (100%)`
+                                                    : `${fmtInt(n)} of ${fmtInt(row.users)} ${row.label} users (${fmtPct1(pct)}) also use ${col.label}`;
+                                                return (
+                                                    <td
+                                                        key={col.id}
+                                                        className={clsx('ui-also__cell', !self && pct >= 55 && 'is-dark', !self && n === 0 && 'is-zero', self && 'is-self')}
+                                                        style={self ? undefined : { ['--ui-also' as string]: (pct / 100).toFixed(3) }}
+                                                        tabIndex={0}
+                                                        aria-label={text}
+                                                        onMouseEnter={e => showTip(e.currentTarget, [['', text]])}
+                                                        onFocus={e => showTip(e.currentTarget, [['', text]])}
+                                                        onBlur={() => setTip(null)}
+                                                    >
+                                                        {self ? <>100%<small>{fmtInt(n)}</small></> : fmtPct(pct)}
+                                                    </td>
+                                                );
+                                            })}
                                         </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        <div className="ui-also__legend" aria-hidden>
+                            <span>0%</span><i /><span>100%</span>
+                            <span className="ui-also__legend-self"><b>100%</b> on the diagonal: all of that feature’s users (count below)</span>
+                        </div>
+                    </div>
+
+                    {combos.length > 0 && (
+                        <details className="ui-who__block ui-who__details">
+                            <summary>Exact feature combinations ({fmtInt(combos.length)})</summary>
+                            <p className="ui-who__note">Each person is counted once, in the exact set of features they used. With few people most sets have one person, so this is a list, not a chart.</p>
+                            <div className="ui-engage-wrap">
+                                <table className="fx-table ui-combos">
+                                    <thead>
+                                        <tr><th scope="col">Features used</th><th scope="col" className="is-num">People</th><th scope="col" className="is-num">Share</th></tr>
                                     </thead>
                                     <tbody>
-                                        {reach.map(f => {
-                                            const concentrated = (f.top_user_share_pct ?? 0) >= CONCENTRATED_PCT && f.users > 1;
-                                            return (
-                                                <tr key={f.id}>
-                                                    <th scope="row" title={f.label}>
-                                                        <i className="fx-dot" style={{ background: colorFor(f.id) }} aria-hidden />
-                                                        <span>{f.label}</span>
-                                                    </th>
-                                                    <td className="is-num">{fmtInt(f.users)}</td>
-                                                    <td className="is-num">{f.opens === null ? '–' : fmtInt(f.opens)}</td>
-                                                    <td className="is-num">{f.median_opens === null ? '–' : fmtNum(f.median_opens)}</td>
-                                                    <td className="is-num">
-                                                        {f.top_user_opens === null ? '–' : (
-                                                            <span className={clsx('ui-engage__top', concentrated && 'is-flag')} title={concentrated ? `One person made ${fmtPct(f.top_user_share_pct ?? 0)} of all ${f.label} opens` : undefined}>
-                                                                {concentrated && <span className="material-icons-round" aria-hidden>error_outline</span>}
-                                                                {fmtInt(f.top_user_opens)}
-                                                                {f.top_user_share_pct !== null && <small>{fmtPct(f.top_user_share_pct)}</small>}
-                                                            </span>
-                                                        )}
-                                                    </td>
-                                                    <td>
-                                                        {f.repeat_users_pct === null ? '–' : (
-                                                            <span className="ui-engage__back-cell" title={`${people(f.repeat_users ?? 0)} of ${fmtInt(f.users)} used it on 2+ days`}>
-                                                                <span className="ui-engage__meter"><span style={{ width: `${Math.min(100, f.repeat_users_pct)}%`, background: colorFor(f.id) }} /></span>
-                                                                <b>{fmtPct(f.repeat_users_pct)}</b>
-                                                            </span>
-                                                        )}
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })}
+                                        {combos.map(c => (
+                                            <tr key={c.features.join('+')}>
+                                                <td>{c.labels.join(' + ')}</td>
+                                                <td className="is-num">{fmtInt(c.users)}</td>
+                                                <td className="is-num">{fmtPct1(c.pct)}</td>
+                                            </tr>
+                                        ))}
                                     </tbody>
                                 </table>
                             </div>
-                        </div>
+                        </details>
                     )}
-
-                    {/* 3. Top combinations as an UpSet chart */}
-                    {combos.length > 0 && (
-                        <div className="ui-who__block ui-who__combos">
-                            <div className="ui-who__block-head">
-                                <h3>Most common combinations</h3>
-                                <span className="ui-who__note">Each person is counted once, in the exact set of features they used.</span>
-                            </div>
-                            <div className="ui-upset-scroll">
-                                <div className="ui-upset" style={{ ['--ui-upset-cols' as string]: combos.length }}>
-                                    {/* bars */}
-                                    <div className="ui-upset__corner" />
-                                    {combos.map((c, i) => (
-                                        <div
-                                            key={`bar-${i}`}
-                                            className="ui-upset__bar-cell"
-                                            tabIndex={0}
-                                            aria-label={`${comboName(c)}: ${people(c.users)} (${fmtPct(c.pct)})`}
-                                            onMouseEnter={e => showTip(e.currentTarget, [['Combination', comboName(c)], ['People', `${fmtInt(c.users)} (${fmtPct(c.pct)})`]])}
-                                            onFocus={e => showTip(e.currentTarget, [['Combination', comboName(c)], ['People', `${fmtInt(c.users)} (${fmtPct(c.pct)})`]])}
-                                            onBlur={() => setTip(null)}
-                                        >
-                                            <span className="ui-upset__count">{fmtInt(c.users)}</span>
-                                            <span className="ui-upset__bar" style={{ height: `${(c.users / maxCombo) * 100}%` }} />
-                                        </div>
-                                    ))}
-                                    {/* matrix */}
-                                    {matrixRows.map((row, r) => (
-                                        <div key={row.id} className="ui-upset__row" style={{ gridRow: r + 2 }}>
-                                            <span className="ui-upset__label" title={row.label}><i className="fx-dot" style={{ background: colorFor(row.id) }} aria-hidden />{row.label}</span>
-                                            {combos.map((c, i) => {
-                                                const on = c.features.includes(row.id);
-                                                const idx = matrixRows.findIndex(m => c.features.includes(m.id));
-                                                const last = matrixRows.length - 1 - [...matrixRows].reverse().findIndex(m => c.features.includes(m.id));
-                                                return (
-                                                    <span
-                                                        key={i}
-                                                        className={clsx('ui-upset__cell', on && 'is-on', r > idx && r <= last && 'has-line-up', r >= idx && r < last && 'has-line-down')}
-                                                    >
-                                                        <i style={on ? { background: colorFor(row.id) } : undefined} />
-                                                    </span>
-                                                );
-                                            })}
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {total > 0 && hasAlsoUses && (
-                <div className="ui-who__block ui-who__also">
-                    <div className="ui-who__block-head">
-                        <h3>Users of one feature who also use another</h3>
-                        <span className="ui-who__note">Read across: of each row’s users, the share who also used the column. Not symmetric.</span>
-                    </div>
-                    <div className="ui-also-scroll">
-                        <table className="ui-also">
-                            <thead>
-                                <tr>
-                                    <th scope="col" className="ui-also__corner"><span>Users of ↓ also use →</span></th>
-                                    {reach.map(col => (
-                                        <th key={col.id} scope="col" className="ui-also__col" title={col.label}>
-                                            <span><i className="fx-dot" style={{ background: colorFor(col.id) }} aria-hidden />{col.label}</span>
-                                        </th>
-                                    ))}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {reach.map(row => (
-                                    <tr key={row.id}>
-                                        <th scope="row" className="ui-also__row" title={`${row.label}: ${people(row.users)}`}>
-                                            <i className="fx-dot" style={{ background: colorFor(row.id) }} aria-hidden />
-                                            <span>{row.label}</span>
-                                            <small>{fmtInt(row.users)}</small>
-                                        </th>
-                                        {reach.map(col => {
-                                            // also_uses never lists a feature with itself: the diagonal is all of its users.
-                                            const self = col.id === row.id;
-                                            const pair = self ? null : alsoPct.get(row.id)?.get(col.id);
-                                            const pct = self ? 100 : pair?.pct ?? 0;
-                                            const n = self ? row.users : pair?.users ?? 0;
-                                            const rows: Array<[string, string]> = self
-                                                ? [['Feature', row.label], ['People', `${fmtInt(n)} (100%)`]]
-                                                : [
-                                                    ['Of', `${people(row.users)} using ${row.label}`],
-                                                    ['Also use ' + col.label, `${fmtInt(n)} (${fmtPct(pct)})`],
-                                                ];
-                                            return (
-                                                <td
-                                                    key={col.id}
-                                                    className={clsx('ui-also__cell', pct >= 55 && 'is-dark', n === 0 && 'is-zero', self && 'is-self')}
-                                                    style={{ ['--ui-also' as string]: (pct / 100).toFixed(3) }}
-                                                    tabIndex={0}
-                                                    aria-label={self ? `${row.label}: ${people(n)}, 100%` : `Of ${people(row.users)} using ${row.label}, ${fmtInt(n)} (${fmtPct(pct)}) also use ${col.label}`}
-                                                    onMouseEnter={e => showTip(e.currentTarget, rows)}
-                                                    onFocus={e => showTip(e.currentTarget, rows)}
-                                                    onBlur={() => setTip(null)}
-                                                >
-                                                    {fmtPct(pct)}
-                                                </td>
-                                            );
-                                        })}
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                    <div className="ui-also__legend" aria-hidden>
-                        <span>0%</span><i /><span>100%</span>
-                    </div>
-                </div>
+                </>
             )}
 
             {tip && (
                 <div className="fx-tip is-fixed" role="tooltip" style={{ left: tip.x, top: tip.y - 8 }}>
                     {tip.rows.map(([label, value]) => (
-                        <span key={label} className="fx-tip__row"><span>{label}:</span><b>{value}</b></span>
+                        <span key={label + value} className="fx-tip__row">{label && <span>{label}:</span>}<b>{value}</b></span>
                     ))}
                 </div>
             )}

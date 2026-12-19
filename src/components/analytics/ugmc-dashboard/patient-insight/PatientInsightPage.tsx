@@ -5,7 +5,7 @@ import { KPIGrid, PatientCensusGrid, AppointmentGrid, DiagnosisGrid } from "./co
 
 const PatientInsightPage = ({ data, onViewMoreRoles }: { data: any; onViewMoreRoles?: () => void }) => {
 	return (
-		<div className="w-full flex flex-col" style={{ gap: 15 }}>
+		<div className="w-full flex flex-col gap-4">
 			<div className="animate-slide-in-up" style={{ animationDelay: '100ms', opacity: 0, animationFillMode: 'forwards' }}>
 				<KPIGrid data={data} />
 			</div>

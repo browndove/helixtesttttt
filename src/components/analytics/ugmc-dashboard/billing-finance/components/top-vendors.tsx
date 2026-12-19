@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import Text from "@/components/analytics/text";
 import DashboardCard from "@/components/analytics/ugmc-dashboard/shared/dashboard-card";
+import ChartCardHeader, { ChartBadge } from "@/components/analytics/ui/ChartCardHeader";
 
 type EscalatedRoleRow = {
     role_id?: string;
@@ -95,49 +95,39 @@ const TopVendors: React.FC<{ data?: Record<string, unknown> }> = ({ data }) => {
     const topName = rows[0]?.name;
 
     return (
-        <DashboardCard className="flex flex-col flex-1" padding="none" style={{ padding: 20, gap: 10, height: 680 }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                    <Text variant="body-md-semibold" color="text-primary" className="font-bold">Top Escalated Roles</Text>
-                    <Text variant="body-sm" color="text-secondary">By escalation count · current window</Text>
-                </div>
+        <DashboardCard className="flex h-full flex-col" padding="none" style={{ padding: 16, gap: 14 }}>
+            <ChartCardHeader title="Top Escalated Roles" subtitle="By escalation count · current window" />
+            <div className="flex flex-col gap-0.5">
+                <span className="text-[12px] text-text-secondary">Total escalations (facility)</span>
+                <span className="text-[28px] font-bold leading-tight tabular-nums text-text-primary">{totalEscalations.toLocaleString()}</span>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                <Text variant="body-sm" color="text-secondary">Total escalations (facility)</Text>
-                <span className="text-[32px] font-bold tabular-nums" style={{ color: "#0EAF9F" }}>{totalEscalations.toLocaleString()}</span>
-            </div>
-            <div className="flex-1" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <ol className="m-0 flex flex-1 list-none flex-col p-0">
                 {rows.length === 0 && (
-                    <Text variant="body-sm" color="text-secondary" className="py-6 text-center">No escalation data for this period</Text>
+                    <li className="py-6 text-center text-[12px] text-text-secondary">No escalation data for this period</li>
                 )}
-                {rows.map((role) => (
-                    <div key={`${role.rank}-${role.name}`} className="bg-secondary rounded-[10px] flex items-center" style={{ padding: 16, minHeight: 71 }}>
-                        <div className="w-full" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-                            <div className="flex-1 min-w-0" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                                <Text variant="heading-lg" color="text-tertiary" className="font-semibold shrink-0">{role.rank}</Text>
-                                <div className="flex-1 min-w-0" style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                                    <Text variant="body-md-semibold" color="text-primary" className="truncate">{role.name}</Text>
-                                    <Text variant="body-sm" color="text-tertiary">{role.department}</Text>
-                                </div>
-                            </div>
-                            <div className="shrink-0 flex flex-col items-end gap-1">
-                                <div className="rounded-[4px] bg-quaternary" style={{ padding: '0 8px' }}>
-                                    <Text variant="body-md-semibold" color="text-primary" className="tabular-nums">{role.escalations}</Text>
-                                </div>
-                                {role.messages > 0 && (
-                                    <Text variant="body-xs" color="text-tertiary" className="tabular-nums">{role.messages} msgs</Text>
-                                )}
-                            </div>
+                {rows.map((role, index) => (
+                    <li
+                        key={`${role.rank}-${role.name}`}
+                        className={`flex items-center gap-3 py-2.5 ${index < rows.length - 1 ? "border-b border-tertiary" : ""}`}
+                    >
+                        <span className="w-5 shrink-0 text-center text-[13px] font-semibold tabular-nums text-text-secondary">{role.rank}</span>
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span className="truncate text-[12.5px] font-semibold text-text-primary" title={role.name}>{role.name}</span>
+                            <span className="truncate text-[12px] text-text-secondary">{role.department}</span>
                         </div>
-                    </div>
+                        <div className="flex shrink-0 flex-col items-end gap-0.5">
+                            <ChartBadge>{role.escalations.toLocaleString()}</ChartBadge>
+                            {role.messages > 0 && (
+                                <span className="text-[11px] tabular-nums text-text-secondary">{role.messages.toLocaleString()} msgs</span>
+                            )}
+                        </div>
+                    </li>
                 ))}
-            </div>
+            </ol>
             {topName && rows.length > 0 && (
-                <div className="bg-[#0EAF9F1A] border border-[#0EAF9F33] rounded-[10px]" style={{ padding: 12 }}>
-                    <Text variant="body-md" color="none" style={{ color: "#0EAF9F" }} className="font-medium break-words overflow-wrap-anywhere">
-                        {topName} has the highest escalation count in this window. Review coverage and response protocols if needed.
-                    </Text>
-                </div>
+                <p className="m-0 break-words rounded-[10px] bg-secondary px-3 py-2.5 text-[12px] leading-relaxed text-text-secondary">
+                    <strong className="font-semibold text-text-primary">{topName}</strong> has the highest escalation count in this window. Review coverage and response protocols if needed.
+                </p>
             )}
         </DashboardCard>
     );

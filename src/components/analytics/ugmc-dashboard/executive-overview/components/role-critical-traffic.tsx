@@ -1,11 +1,10 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import Text from '@/components/analytics/text';
-import InfoTooltip from '@/components/analytics/info-tooltip';
-import { tailwindTextColors } from '@/lib/analytics/theme-colors';
-import clsx from 'clsx';
 import { responseMinutes } from '@/lib/analytics/distribution-metrics';
+import { BLUE } from '@/components/analytics/ui/analytics-theme';
+import ChartCardHeader, { ChartBadge } from '@/components/analytics/ui/ChartCardHeader';
 
 const infoText =
     'Escalation index, critical message volume, and reply time by role. ' +
@@ -40,23 +39,11 @@ export interface RoleMetricTrafficItem {
     avg_reply_response_minutes_critical?: number;
 }
 
-const COLORS: { color: string; bgColor: string; textColor: keyof typeof tailwindTextColors }[] = [
-    { color: 'bg-[#6974f7]', bgColor: 'bg-[rgba(105,116,247,0.15)]', textColor: 'accent-violet' },
-    { color: 'bg-[#e89b00]', bgColor: 'bg-[#E89B0026]', textColor: 'accent-orange' },
-    { color: 'bg-accent-green', bgColor: 'bg-[rgba(0,200,179,0.15)]', textColor: 'accent-green' },
-    { color: 'bg-accent-primary', bgColor: 'bg-[rgba(36,132,199,0.15)]', textColor: 'accent-primary' },
-    { color: 'bg-accent-red', bgColor: 'bg-[rgba(255,95,87,0.15)]', textColor: 'accent-red' },
-];
-
 interface RoleCriticalTrafficProps {
     roles?: RoleMetricTrafficItem[];
 }
 
 const RoleCriticalTraffic = ({ roles = [] }: RoleCriticalTrafficProps) => {
-    const [isHovered, setIsHovered] = useState(false);
-    const [animatedPercentages, setAnimatedPercentages] = useState<number[]>([]);
-    const [isVisible, setIsVisible] = useState(false);
-
     const rolesKey = JSON.stringify(roles);
     const topRoles = useMemo(() => {
         const list = Array.isArray(roles) ? [...roles] : [];
@@ -76,60 +63,18 @@ const RoleCriticalTraffic = ({ roles = [] }: RoleCriticalTrafficProps) => {
         [topRoles]
     );
 
-    useEffect(() => {
-        setTimeout(() => setIsVisible(true), 100);
-
-        setAnimatedPercentages(new Array(topRoles.length).fill(0));
-        topRoles.forEach((role, index) => {
-            setTimeout(() => {
-                const targetRate = role._rate;
-                const targetBarPercent = maxRate > 0 ? Math.min(100, (targetRate / maxRate) * 100) : 0;
-                const duration = 1000;
-                const startTime = Date.now();
-                const animate = () => {
-                    const elapsed = Date.now() - startTime;
-                    const progress = Math.min(elapsed / duration, 1);
-                    const eased = 1 - Math.pow(1 - progress, 3);
-
-                    setAnimatedPercentages((prev) => {
-                        const next = [...prev];
-                        next[index] = Math.round(targetBarPercent * eased);
-                        return next;
-                    });
-
-                    if (progress < 1) requestAnimationFrame(animate);
-                };
-                requestAnimationFrame(animate);
-            }, 200 * (index + 1));
-        });
-    }, [topRoles, maxRate]);
-
     return (
-        <div
-            className={clsx(
-                'box-border flex h-full min-h-0 w-full flex-col gap-0 bg-primary rounded-[18px] border border-black/[0.08]',
-                'transition-all duration-500',
-                isHovered && 'border-black/[0.14]'
-            )}
-            style={{ padding: '18px 20px 20px' }}
-            onMouseEnter={() => setIsHovered(true)}
-            onMouseLeave={() => setIsHovered(false)}
-        >
-            <div className="flex items-center justify-between gap-2">
-                <Text variant="body-md-semibold" color="text-primary" className="min-w-0 truncate">
-                    Role critical traffic
-                </Text>
-                <InfoTooltip text={infoText} show={isHovered} />
-            </div>
+        <div className="box-border flex h-full min-h-0 w-full flex-col bg-primary rounded-[14px] border border-[rgba(15,23,42,0.08)] p-4">
+            <ChartCardHeader title="Role critical traffic" subtitle="Top 3 roles by escalation index" infoText={infoText} />
 
-            <div className="mt-3 flex flex-col gap-3">
+            <div className="mt-3 flex flex-col gap-3.5">
                 {topRoles.length === 0 && (
                     <Text variant="body-sm" color="text-secondary" className="text-center py-4">
                         No role messaging data available
                     </Text>
                 )}
                 {topRoles.map((role, index) => {
-                    const style = COLORS[index % COLORS.length];
+                    const barPercent = maxRate > 0 ? Math.min(100, (role._rate / maxRate) * 100) : 0;
                     const badgeRate = Math.round(role._rate);
                     const criticalCount = Math.round(num(role.critical_messages));
                     const esc = Math.round(num(role.escalated_critical_messages));
@@ -148,14 +93,7 @@ const RoleCriticalTraffic = ({ roles = [] }: RoleCriticalTrafficProps) => {
                     const detailParts = [replyLabel, criticalLabel, escalatedLabel].filter(Boolean);
                     const key = String(role.role_id || '').trim() || `${role.role_name}-${index}`;
                     return (
-                        <div
-                            key={key}
-                            className={clsx(
-                                'flex flex-col gap-1 transition-all duration-500',
-                                isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
-                            )}
-                            style={{ transitionDelay: `${index * 150}ms` }}
-                        >
+                        <div key={key} className="flex flex-col gap-1">
                             <div className="flex items-center justify-between gap-2">
                                 <p className="min-w-0 flex-1 truncate text-[12px] leading-tight text-text-primary">
                                     <span className="font-semibold">{role.role_name || 'Role'}</span>
@@ -163,17 +101,7 @@ const RoleCriticalTraffic = ({ roles = [] }: RoleCriticalTrafficProps) => {
                                         <span className="font-normal text-text-secondary"> · {dept}</span>
                                     ) : null}
                                 </p>
-                                <div
-                                    className={clsx(
-                                        `${style.bgColor} shrink-0 rounded-full px-2.5 py-0.5`,
-                                        'transition-transform duration-300',
-                                        isHovered && 'scale-105'
-                                    )}
-                                >
-                                    <Text variant="body-xs-semibold" color={style.textColor} className="whitespace-nowrap">
-                                        {badgeRate}% index
-                                    </Text>
-                                </div>
+                                <ChartBadge>{badgeRate}% index</ChartBadge>
                             </div>
                             {detailParts.length > 0 && (
                                 <Text variant="body-xs" color="text-secondary" className="leading-tight line-clamp-2">
@@ -181,10 +109,10 @@ const RoleCriticalTraffic = ({ roles = [] }: RoleCriticalTrafficProps) => {
                                 </Text>
                             )}
 
-                            <div className={`${style.bgColor} mt-0.5 h-[5px] rounded-full w-full overflow-hidden`}>
+                            <div className="mt-0.5 h-[6px] w-full overflow-hidden rounded-full" style={{ background: BLUE[100] }}>
                                 <div
-                                    className={clsx(`${style.color} h-full rounded-full`, 'transition-all duration-1000 ease-out')}
-                                    style={{ width: `${animatedPercentages[index] ?? 0}%` }}
+                                    className="h-full rounded-full transition-[width] duration-500 ease-out"
+                                    style={{ width: `${barPercent}%`, background: BLUE[500] }}
                                 />
                             </div>
                         </div>

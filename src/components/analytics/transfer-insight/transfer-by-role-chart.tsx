@@ -5,8 +5,9 @@ import dynamic from "next/dynamic";
 import Text from "@/components/analytics/text";
 import DashboardCard from "@/components/analytics/safety-reports/dashboard-card";
 import type { TransferMetricsData } from "@/lib/analytics/transfer-metrics";
+import { CHART_FONT, chartOptions } from "@/components/analytics/ui/analytics-theme";
+import ChartCardHeader from "@/components/analytics/ui/ChartCardHeader";
 import {
-    baseChartOptions,
     formatRoleChartLabel,
     ROLE_CHART_BAR_COLOR,
     roleChartAxisStyle,
@@ -35,23 +36,14 @@ const TransferByRoleChart = ({ data, loading }: TransferByRoleChartProps) => {
     const values = rows.map((r) => r.total_transfer_requests);
     const max = Math.max(...values, 1);
 
-    const options: ApexCharts.ApexOptions = {
-        ...baseChartOptions,
-        chart: { ...baseChartOptions.chart, type: "bar" },
+    const options: ApexCharts.ApexOptions = chartOptions({
+        chart: { type: "bar" },
         colors: [ROLE_CHART_BAR_COLOR],
-        plotOptions: {
-            bar: {
-                horizontal: true,
-                borderRadius: 8,
-                barHeight: "62%",
-            },
-        },
+        plotOptions: { bar: { horizontal: true } },
+        grid: { xaxis: { lines: { show: true } }, yaxis: { lines: { show: false } } },
         xaxis: {
             categories,
-            labels: {
-                style: roleChartLabelStyle,
-                offsetY: 4,
-            },
+            labels: { style: roleChartLabelStyle, offsetY: 4 },
         },
         yaxis: {
             max,
@@ -60,30 +52,25 @@ const TransferByRoleChart = ({ data, loading }: TransferByRoleChartProps) => {
         },
         legend: { show: false },
         tooltip: {
-            ...baseChartOptions.tooltip,
             custom: ({ dataPointIndex }) => {
                 const value = values[dataPointIndex] ?? 0;
                 const role = fullRoleNames[dataPointIndex] ?? categories[dataPointIndex] ?? "";
-                return `<div class="px-2 py-1.5 text-xs" style="font-family:system-ui,-apple-system,sans-serif">
+                return `<div class="px-2 py-1.5 text-xs" style="font-family:${CHART_FONT}">
                     <div style="font-weight:600;margin-bottom:2px">${role}</div>
                     <div>${value} request${value === 1 ? "" : "s"}</div>
                 </div>`;
             },
         },
-    };
+    });
 
     return (
-        <DashboardCard className="flex h-full flex-col gap-4" padding="lg">
-            <div className="flex flex-col gap-[2px]">
-                <Text variant="body-md-semibold" color="text-primary" className="font-bold">
-                    Transfers by Role
-                </Text>
-                <Text variant="body-sm" color="text-secondary">
-                    {totalRoles > TRANSFER_ROLE_TOP_N
-                        ? `Top ${TRANSFER_ROLE_TOP_N} requesting roles · Selected period`
-                        : "Requesting roles · Selected period"}
-                </Text>
-            </div>
+        <DashboardCard className="flex h-full flex-col gap-4" padding="md">
+            <ChartCardHeader
+                title="Transfers by Role"
+                subtitle={totalRoles > TRANSFER_ROLE_TOP_N
+                    ? `Top ${TRANSFER_ROLE_TOP_N} requesting roles · Selected period`
+                    : "Requesting roles · Selected period"}
+            />
             {loading ? (
                 <div className="flex h-[200px] items-center justify-center">
                     <div className="h-8 w-8 animate-spin rounded-full border-2 border-accent-primary border-t-transparent" />

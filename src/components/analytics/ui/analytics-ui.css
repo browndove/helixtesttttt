@@ -1,0 +1,197 @@
+/* Shared Analytics UI: KPI card, card heading and badges. One size, colour and spacing scale. */
+
+.ax-kpi {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  min-height: 112px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 14px;
+  background: var(--bg-primary, #fff);
+  transition: border-color 0.15s;
+}
+
+.ax-kpi:hover {
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+.ax-kpi__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.ax-kpi__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ax-kpi__label-text {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ax-kpi__icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(41, 128, 211, 0.1);
+  color: #2980d3;
+  font-size: 12px;
+}
+
+.ax-kpi__icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ax-kpi__live {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #1a8f4c;
+  box-shadow: 0 0 0 3px rgba(26, 143, 76, 0.15);
+}
+
+.ax-kpi__value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ax-kpi__foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: auto;
+  min-width: 0;
+}
+
+.ax-kpi__sub {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.ax-kpi__trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ax-kpi__trend.is-good {
+  background: rgba(26, 143, 76, 0.1);
+  color: #1a8f4c;
+}
+
+.ax-kpi__trend.is-bad {
+  background: rgba(214, 69, 65, 0.1);
+  color: #c2403c;
+}
+
+.ax-kpi__trend.is-neutral {
+  background: rgba(15, 23, 42, 0.05);
+  color: var(--text-secondary);
+}
+
+.ax-kpi__trend-label {
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.ax-kpi__extra {
+  padding-top: 8px;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+/* Card heading */
+.ax-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+.ax-card-head__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ax-card-head__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.ax-card-head__sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.ax-card-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Badges */
+.ax-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ax-badge.is-blue { background: rgba(41, 128, 211, 0.1); color: #1c5cab; }
+.ax-badge.is-neutral { background: rgba(15, 23, 42, 0.05); color: var(--text-secondary); }
+.ax-badge.is-good { background: rgba(26, 143, 76, 0.1); color: #1a8f4c; }
+.ax-badge.is-warning { background: rgba(201, 133, 0, 0.12); color: #9a6600; }
+.ax-badge.is-critical { background: rgba(214, 69, 65, 0.1); color: #c2403c; }

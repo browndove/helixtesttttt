@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import Text from "@/components/analytics/text";
 import DashboardCard from "@/components/analytics/ugmc-dashboard/shared/dashboard-card";
+import ChartCardHeader, { ChartBadge } from "@/components/analytics/ui/ChartCardHeader";
 import {
     formatMinutes,
     pickTypicalMinutes,
@@ -10,13 +10,6 @@ import {
     resolveReadMinutes,
     typicalMinutesRange,
 } from "@/lib/analytics/distribution-metrics";
-
-const ClockIcon = () => (
-    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" className="shrink-0">
-        <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" />
-        <path d="M12 6v6l4 2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-    </svg>
-);
 
 function pickNum(obj: Record<string, unknown> | undefined, ...keys: string[]): number | undefined {
     if (!obj) return undefined;
@@ -109,41 +102,29 @@ const SubscriptionSpend: React.FC<{ data?: Record<string, unknown> }> = ({ data 
     }, [ackTypical, readAllTypical, ackDist]);
 
     return (
-        <DashboardCard className="flex flex-col flex-1" padding="none" style={{ padding: 20, gap: 12, height: 680 }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <Text variant="body-md-semibold" color="text-primary" className="font-bold">Response Time by Priority</Text>
-                    <Text variant="body-sm" color="text-secondary">Median times · current window</Text>
-                </div>
+        <DashboardCard className="flex h-full flex-col" padding="none" style={{ padding: 16, gap: 14 }}>
+            <ChartCardHeader title="Response Time by Priority" subtitle="Median times · current window" />
+            <div className="flex flex-col items-center gap-1 rounded-[10px] bg-secondary px-3 py-3">
+                <span className="text-[12px] font-semibold text-text-secondary">Typical critical acknowledgment</span>
+                <span className="text-[28px] font-bold leading-tight tabular-nums text-text-primary">{fmtMin(ackTypical)}</span>
             </div>
-            <div className="bg-secondary rounded-[10px] flex flex-col items-center" style={{ padding: 12, gap: 8 }}>
-                <Text variant="body-md-semibold" color="text-secondary">Typical Critical Acknowledgment</Text>
-                <span className="text-[32px] font-bold text-[#2980D3] tabular-nums">{fmtMin(ackTypical)}</span>
-            </div>
-            <div className="flex-1" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <ul className="m-0 flex flex-1 list-none flex-col p-0">
                 {responseMetrics.map((metric, index) => (
-                    <React.Fragment key={metric.name}>
-                        <div className="flex items-start justify-between gap-3">
-                            <div className="flex-1 min-w-0" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                <Text variant="body-md-semibold" color="text-primary">{metric.name}</Text>
-                                <div className="bg-tertiary border border-tertiary rounded-[4px] w-fit text-[#587081]" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 8px' }}>
-                                    <ClockIcon />
-                                    <Text variant="body-sm" color="text-secondary" className="font-medium whitespace-nowrap">{metric.description}</Text>
-                                </div>
-                            </div>
-                            <div className="rounded-[4px] bg-accent-primary/10 shrink-0" style={{ padding: '4px 8px' }}>
-                                <Text variant="body-sm-semibold" color="accent-primary" className="tabular-nums">{metric.value}</Text>
-                            </div>
+                    <li
+                        key={metric.name}
+                        className={`flex items-start justify-between gap-3 py-2.5 ${index < responseMetrics.length - 1 ? "border-b border-tertiary" : ""}`}
+                    >
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span className="text-[12.5px] font-semibold text-text-primary">{metric.name}</span>
+                            <span className="text-[12px] text-text-secondary">{metric.description}</span>
                         </div>
-                        {index < responseMetrics.length - 1 && <div className="border-t border-tertiary" />}
-                    </React.Fragment>
+                        <ChartBadge>{metric.value}</ChartBadge>
+                    </li>
                 ))}
-            </div>
-            <div className="bg-[#2980D31A] border border-[#2980D333] rounded-[10px]" style={{ padding: 10 }}>
-                <Text variant="body-md" color="none" style={{ color: "#2980D3" }} className="font-medium">
-                    {insight}
-                </Text>
-            </div>
+            </ul>
+            <p className="m-0 rounded-[10px] bg-secondary px-3 py-2.5 text-[12px] leading-relaxed text-text-secondary">
+                {insight}
+            </p>
         </DashboardCard>
     );
 };

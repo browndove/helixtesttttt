@@ -2,8 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import DashboardCard from "@/components/analytics/ugmc-dashboard/shared/dashboard-card";
-import Text from "@/components/analytics/text";
-import { HiMiniInformationCircle } from "react-icons/hi2";
+import ChartCardHeader, { ChartBadge } from "@/components/analytics/ui/ChartCardHeader";
 import { IoChevronDown } from "react-icons/io5";
 
 type EscalationRoleRow = {
@@ -72,15 +71,13 @@ const RoleEscalationsTable = ({ data }: { data?: { top_escalated_roles?: Escalat
 	}, [data, selectedDomain]);
 
 	return (
-		<DashboardCard padding="none" className="w-full flex flex-col" style={{ padding: 18, height: 440 }}>
-			<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-				<div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-					<Text variant="body-md-semibold" color="text-primary">Role Escalations</Text>
-					<Text variant="body-sm" color="text-secondary">Tracking policy non-responders</Text>
-				</div>
+		<DashboardCard padding="none" className="w-full flex flex-col gap-4" style={{ padding: 16, height: 440 }}>
+			<ChartCardHeader
+				title="Role Escalations"
+				subtitle="Tracking policy non-responders"
+				actions={(
 				<div className="relative">
-					<button onClick={() => setIsDropdownOpen(!isDropdownOpen)} className="rounded-[8px] bg-tertiary flex items-center border-none cursor-pointer" style={{ padding: '8px 12px', gap: 8 }}>
-						<HiMiniInformationCircle size={16} className="text-text-tertiary" />
+					<button type="button" onClick={() => setIsDropdownOpen(!isDropdownOpen)} className="h-7 rounded-[8px] bg-tertiary flex items-center border-none cursor-pointer" style={{ padding: '0 10px', gap: 6 }}>
 						<span className="font-medium text-[12px] leading-[100%] text-text-secondary">{selectedDomain}</span>
 						<IoChevronDown size={14} className="text-text-secondary" />
 					</button>
@@ -99,17 +96,18 @@ const RoleEscalationsTable = ({ data }: { data?: { top_escalated_roles?: Escalat
 						</div>
 					)}
 				</div>
-			</div>
+				)}
+			/>
 			<div className="flex-1 overflow-auto border border-tertiary rounded-[10px]">
 				<table className="w-full">
 					<thead>
 						<tr className="bg-tertiary border border-tertiary">
-							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-primary" style={{ padding: '12px 20px' }}>Rank</th>
-							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-primary" style={{ padding: '12px 20px' }}>Role</th>
-							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-primary" style={{ padding: '12px 20px' }}>Department</th>
-							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-primary" style={{ padding: '12px 20px' }}>Escalations</th>
-							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-primary" style={{ padding: '12px 20px' }}>Total Msgs</th>
-							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-primary" style={{ padding: '12px 20px' }}>Escalation Rate</th>
+							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-secondary" style={{ padding: '10px 16px' }}>Rank</th>
+							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-secondary" style={{ padding: '10px 16px' }}>Role</th>
+							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-secondary" style={{ padding: '10px 16px' }}>Department</th>
+							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-secondary" style={{ padding: '10px 16px' }}>Escalations</th>
+							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-secondary" style={{ padding: '10px 16px' }}>Total Msgs</th>
+							<th className="text-left font-semibold text-[12px] leading-[100%] text-text-secondary" style={{ padding: '10px 16px' }}>Escalation Rate</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -130,28 +128,27 @@ const RoleEscalationsTable = ({ data }: { data?: { top_escalated_roles?: Escalat
 									: metrics?.escalation_rate_percent;
 							const rate = num(backendRate);
 							const hasRate = backendRate != null;
-							let rateClass = 'text-text-secondary bg-tertiary';
+							// Status colours: high escalation is bad, middling is a warning, none is good.
+							let rateTone: 'neutral' | 'critical' | 'warning' | 'good' = 'neutral';
 							if (hasRate) {
-								if (rate > 15) rateClass = 'text-accent-red bg-accent-red/10';
-								else if (rate > 5) rateClass = 'text-accent-primary bg-accent-primary/10';
-								else if (selectedDomain === 'Least Escalated' && rate === 0) rateClass = 'text-accent-green bg-accent-green/10';
+								if (rate > 15) rateTone = 'critical';
+								else if (rate > 5) rateTone = 'warning';
+								else if (selectedDomain === 'Least Escalated' && rate === 0) rateTone = 'good';
 							}
 
 							return (
-							<tr key={roleId || `${item.role_name}-${index}`} className={`${index % 2 === 0 ? 'bg-primary' : 'bg-tertiary'} ${index < itemsList.length - 1 ? 'border-b border-tertiary' : ''}`}>
-								<td className="align-middle" style={{ padding: '10px 20px' }}>
-									<div className="w-8 h-8 rounded-[8px] bg-tertiary flex items-center justify-center font-semibold text-[12px] text-text-secondary">{index + 1}</div>
+							<tr key={roleId || `${item.role_name}-${index}`} className={`bg-primary transition-colors hover:bg-secondary ${index < itemsList.length - 1 ? 'border-b border-tertiary' : ''}`}>
+								<td className="align-middle" style={{ padding: '10px 16px' }}>
+									<div className="w-7 h-7 rounded-[7px] bg-tertiary flex items-center justify-center font-semibold text-[12px] tabular-nums text-text-secondary">{index + 1}</div>
 								</td>
-								<td className="align-middle font-medium text-[12px] leading-[100%] text-text-primary" style={{ padding: '10px 20px' }}>{item.role_name}</td>
-								<td className="align-middle font-medium text-[12px] leading-[100%] text-text-secondary" style={{ padding: '10px 20px' }}>{department || "—"}</td>
-								<td className="align-middle font-semibold text-[12px] leading-[100%] text-text-primary" style={{ padding: '10px 20px' }}>{escalations}</td>
-								<td className="align-middle font-medium text-[12px] leading-[100%] text-text-primary" style={{ padding: '10px 20px' }}>
+								<td className="align-middle font-medium text-[12px] leading-[100%] text-text-primary" style={{ padding: '10px 16px' }}>{item.role_name}</td>
+								<td className="align-middle font-medium text-[12px] leading-[100%] text-text-secondary" style={{ padding: '10px 16px' }}>{department || "—"}</td>
+								<td className="align-middle font-semibold text-[12px] leading-[100%] text-text-primary" style={{ padding: '10px 16px' }}>{escalations}</td>
+								<td className="align-middle font-medium text-[12px] leading-[100%] text-text-primary" style={{ padding: '10px 16px' }}>
 									{messages !== null ? messages : "—"}
 								</td>
-								<td className="align-middle" style={{ padding: '10px 20px' }}>
-									<div className={`inline-flex items-center rounded-[7px] font-bold text-[12px] ${rateClass}`} style={{ padding: '4px 8px' }}>
-										{fmtEscalationRate(backendRate)}
-									</div>
+								<td className="align-middle" style={{ padding: '10px 16px' }}>
+									<ChartBadge tone={rateTone}>{fmtEscalationRate(backendRate)}</ChartBadge>
 								</td>
 							</tr>
 							);

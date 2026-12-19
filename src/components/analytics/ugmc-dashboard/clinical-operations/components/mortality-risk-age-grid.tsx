@@ -112,13 +112,13 @@ const MortalityIndexChart = ({ isFullscreen = false, onToggleFullscreen }: { isF
 	if (isFullscreen) {
 		return (
 			<FullscreenOverlay onClose={() => onToggleFullscreen?.()}>
-				<div className="bg-primary rounded-[18px] w-full max-w-6xl max-h-[90vh] overflow-auto p-6 flex flex-col gap-[15px]">{chartContent}</div>
+				<div className="bg-primary rounded-[14px] w-full max-w-6xl max-h-[90vh] overflow-auto p-6 flex flex-col gap-[15px]">{chartContent}</div>
 			</FullscreenOverlay>
 		);
 	}
 
 	return (
-		<DashboardCard padding="none" className="w-full flex-[2] rounded-[18px] flex flex-col" style={{ padding: 18, height: 320, gap: 15 }}>{chartContent}</DashboardCard>
+		<DashboardCard padding="none" className="w-full flex-[2] rounded-[14px] flex flex-col" style={{ padding: 18, height: 320, gap: 15 }}>{chartContent}</DashboardCard>
 	);
 };
 
@@ -206,7 +206,7 @@ const MortalityRiskAgeGrid = () => {
 						))}
 					</div>
 				</DashboardCard>
-				<DashboardCard padding="none" className="w-full rounded-[18px] border border-black/[0.08] flex flex-col" style={{ padding: 18, height: 320, gap: 15, gridColumn: 'span 4' }}>
+				<DashboardCard padding="none" className="w-full rounded-[14px] border border-black/[0.08] flex flex-col" style={{ padding: 18, height: 320, gap: 15, gridColumn: 'span 4' }}>
 					<div className="flex flex-col gap-[5px]">
 						<Text variant="body-md-semibold" color="text-primary">Age mix index</Text>
 						<Text variant="body-sm" color="text-tertiary">Mortality ratio</Text>

@@ -1,11 +1,10 @@
 'use client';
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useMemo } from "react";
 import Text from "@/components/analytics/text";
-import InfoTooltip from "@/components/analytics/info-tooltip";
 import RoleCoverageModal from "./RoleCoverageModal";
-import { tailwindTextColors } from "@/lib/analytics/theme-colors";
-import clsx from "clsx";
+import { SERIES } from "@/components/analytics/ui/analytics-theme";
+import ChartCardHeader from "@/components/analytics/ui/ChartCardHeader";
 
 const infoText = "Top departments by role count showing filled vs total positions and fill rate percentages.";
 
@@ -25,16 +24,20 @@ interface ServiceDistributionProps {
     departments?: DepartmentMetricItem[];
 }
 
-const STYLES: { color: string; bgColor: string; bubbleBg: string; textColor: keyof typeof tailwindTextColors; hexColor: string }[] = [
-    { color: "bg-accent-red", bgColor: "bg-[rgba(255,95,87,0.1)]", bubbleBg: "bg-[rgba(255,95,87,0.2)]", textColor: "accent-red", hexColor: "#ff5f57" },
-    { color: "bg-accent-violet", bgColor: "bg-[rgba(105,116,247,0.1)]", bubbleBg: "bg-[rgba(105,116,247,0.2)]", textColor: "accent-violet", hexColor: "#6974f7" },
-    { color: "bg-accent-primary", bgColor: "bg-[rgba(41,128,211,0.1)]", bubbleBg: "bg-[rgba(36,132,199,0.2)]", textColor: "accent-primary", hexColor: "#2484c7" },
-];
+/** Hex colour at a given opacity, for soft fills behind a series colour. */
+function tint(hex: string, alpha: number): string {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+/** Bubble sizes and positions for the top three departments (largest first). */
+const BUBBLES = [
+    { size: 110, left: 0, top: 0, text: "text-[20px]" },
+    { size: 82, left: 98, top: 26, text: "text-[15px]" },
+    { size: 66, left: 64, top: 84, text: "text-[13px]" },
+] as const;
 
 const ServiceDistribution = ({ departments = [] }: ServiceDistributionProps) => {
-    const [isHovered, setIsHovered] = useState(false);
-    const [bubblesVisible, setBubblesVisible] = useState(false);
-    const [legendVisible, setLegendVisible] = useState<number[]>([]);
     const [modalOpen, setModalOpen] = useState(false);
 
     // Take top 3 departments by total_roles
@@ -47,164 +50,72 @@ const ServiceDistribution = ({ departments = [] }: ServiceDistributionProps) => 
         [depsKey]
     );
 
-    useEffect(() => {
-        setBubblesVisible(false);
-        setLegendVisible([]);
-        setTimeout(() => setBubblesVisible(true), 200);
-        top3.forEach((_, index) => {
-            setTimeout(() => {
-                setLegendVisible(prev => [...prev, index]);
-            }, 400 + (index * 150));
-        });
-    }, [top3]);
-
     return (
-        <div
-            className={clsx(
-                "@container min-w-0",
-                "box-border flex h-full min-h-0 w-full flex-col gap-4 bg-primary rounded-[18px] border border-black/[0.08]",
-                "transition-all duration-500",
-                isHovered && "border-black/[0.14]"
-            )}
-            style={{ padding: '20px 20px 22px' }}
-            onMouseEnter={() => setIsHovered(true)}
-            onMouseLeave={() => setIsHovered(false)}
-        >
-            <div className="flex justify-between">
-                <div className="flex flex-col gap-0.5">
-                    <Text variant="body-md-semibold" color="text-primary">
-                        Role Coverage
-                    </Text>
-                    <Text variant="body-sm" color="text-secondary">
-                        Critical & standard role fill rates
-                    </Text>
-                </div>
-                <div className="flex items-center gap-2">
-                    <InfoTooltip text={infoText} show={isHovered} />
+        <div className="@container min-w-0 box-border flex h-full min-h-0 w-full flex-col gap-4 bg-primary rounded-[14px] border border-[rgba(15,23,42,0.08)] p-4">
+            <ChartCardHeader
+                title="Role Coverage"
+                subtitle="Critical & standard role fill rates"
+                infoText={infoText}
+                actions={
                     <button
+                        type="button"
                         onClick={() => setModalOpen(true)}
-                        className={clsx(
-                            "px-2.5 py-1 rounded-md text-xs font-semibold transition-all duration-200",
-                            "bg-accent-primary/10 hover:bg-accent-primary/20 text-accent-primary",
-                            "cursor-pointer whitespace-nowrap"
-                        )}
+                        className="h-[28px] whitespace-nowrap rounded-[8px] bg-accent-primary/10 px-2.5 text-xs font-semibold text-accent-primary transition-colors hover:bg-accent-primary/20"
                         title="View detailed role coverage by department"
                     >
-                        View More
+                        View more
                     </button>
-                </div>
-            </div>
+                }
+            />
 
             <div className="flex min-w-0 w-full flex-col items-stretch gap-5 @md:flex-row @md:items-start @md:justify-between @md:gap-5">
-                {/* Left side - Chart visualization (compact bubbles) */}
+                {/* Left: one bubble per department, sized by rank */}
                 <div className="mx-auto flex h-[158px] w-full max-w-[200px] shrink-0 flex-col overflow-hidden @md:mx-0">
                     <div className="relative h-[158px] w-full max-w-[200px] overflow-hidden">
-                        {/* Large bubble */}
-                        {top3[0] && (
-                            <div
-                                className={clsx(
-                                    `absolute left-0 top-0 size-[110px] rounded-full ${STYLES[0].bubbleBg} flex items-center justify-center`,
-                                    "transition-all duration-700 ease-out",
-                                    bubblesVisible ? "opacity-100 scale-100" : "opacity-0 scale-50",
-                                    "animate-bubble-float"
-                                )}
-                                style={{ animationDelay: '0s' }}
-                            >
-                                <Text variant="heading-md" color={STYLES[0].textColor}>
-                                    {Math.round(top3[0].role_fill_rate_percent)}%
-                                </Text>
-                            </div>
-                        )}
-
-                        {/* Medium bubble */}
-                        {top3[1] && (
-                            <div
-                                className={clsx(
-                                    `absolute left-[98px] top-[26px] size-[82px] rounded-full ${STYLES[1].bubbleBg} flex items-center justify-center`,
-                                    "transition-all duration-700 ease-out",
-                                    bubblesVisible ? "opacity-100 scale-100" : "opacity-0 scale-50",
-                                    "animate-bubble-float"
-                                )}
-                                style={{ transitionDelay: '150ms', animationDelay: '0.5s' }}
-                            >
-                                <Text variant="body-lg-semibold" color={STYLES[1].textColor}>
-                                    {Math.round(top3[1].role_fill_rate_percent)}%
-                                </Text>
-                            </div>
-                        )}
-
-                        {/* Small bubble */}
-                        {top3[2] && (
-                            <div
-                                className={clsx(
-                                    `absolute left-[64px] top-[84px] size-[66px] rounded-full ${STYLES[2].bubbleBg} flex items-center justify-center`,
-                                    "transition-all duration-700 ease-out",
-                                    bubblesVisible ? "opacity-100 scale-100" : "opacity-0 scale-50",
-                                    "animate-bubble-float"
-                                )}
-                                style={{ transitionDelay: '300ms', animationDelay: '1s' }}
-                            >
-                                <Text variant="body-sm-semibold" color={STYLES[2].textColor}>
-                                    {Math.round(top3[2].role_fill_rate_percent)}%
-                                </Text>
-                            </div>
-                        )}
-
+                        {top3.map((dept, index) => {
+                            const b = BUBBLES[index];
+                            const color = SERIES[index];
+                            return (
+                                <div
+                                    key={dept.department_name}
+                                    className="absolute flex items-center justify-center rounded-full"
+                                    style={{ width: b.size, height: b.size, left: b.left, top: b.top, background: tint(color, 0.16) }}
+                                    title={`${dept.department_name}: ${Math.round(dept.role_fill_rate_percent)}% filled`}
+                                >
+                                    <span className={`${b.text} font-bold tabular-nums text-text-primary`}>
+                                        {Math.round(dept.role_fill_rate_percent)}%
+                                    </span>
+                                </div>
+                            );
+                        })}
                     </div>
                 </div>
 
-                {/* Right side - Legend */}
-                <div className="flex min-w-0 w-full flex-col gap-2.5">
+                {/* Right: legend */}
+                <div className="flex min-w-0 w-full flex-col gap-2">
                     {top3.length === 0 && (
                         <Text variant="body-sm" color="text-secondary" className="text-center py-4">No department data</Text>
                     )}
                     {top3.map((dept, index) => {
-                        const s = STYLES[index % STYLES.length];
+                        const color = SERIES[index];
                         return (
                             <div
                                 key={dept.department_name}
-                                className={clsx(
-                                    `${s.bgColor} flex min-w-0 items-center justify-between gap-2 rounded-[10px] w-full`,
-                                    "transition-all duration-500 cursor-pointer",
-                                    "hover:scale-[1.02] hover:shadow-md",
-                                    legendVisible.includes(index)
-                                        ? "opacity-100 translate-x-0"
-                                        : "opacity-0 translate-x-4"
-                                )}
-                                style={{ padding: '8px 10px', transitionDelay: `${index * 100}ms` }}
+                                className="flex min-w-0 w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-2"
+                                style={{ background: tint(color, 0.08) }}
                             >
                                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                                    <div
-                                        className={clsx(
-                                            "size-[18px] shrink-0 rounded-full border flex items-center justify-center",
-                                            "transition-transform duration-300",
-                                            isHovered && "scale-110"
-                                        )}
-                                        style={{ borderColor: s.hexColor, borderWidth: '0.7px' }}
-                                    >
-                                        <div
-                                            className={clsx(
-                                                `size-[6px] rounded-full shadow-sm ${s.color}`,
-                                                isHovered && "animate-breathe"
-                                            )}
-                                        />
-                                    </div>
-                                    <div className="flex min-w-0 flex-1 flex-col gap-0">
-                                        <Text
-                                            variant="body-sm"
-                                            color={s.textColor}
-                                            truncate
-                                            title={dept.department_name}
-                                            className="leading-tight"
-                                        >
+                                    <span className="size-[8px] shrink-0 rounded-full" style={{ background: color }} aria-hidden />
+                                    <div className="flex min-w-0 flex-1 flex-col">
+                                        <Text variant="body-sm" color="text-secondary" truncate title={dept.department_name} className="leading-tight">
                                             {dept.department_name}
                                         </Text>
-                                        <Text variant="body-md-semibold" color="text-primary" className="truncate leading-tight">
+                                        <Text variant="body-md-semibold" color="text-primary" className="truncate leading-tight tabular-nums">
                                             {dept.filled_roles}/{dept.total_roles}
                                         </Text>
                                     </div>
                                 </div>
-                                <Text variant="body-sm-semibold" color={s.textColor} className="shrink-0 tabular-nums leading-tight">
+                                <Text variant="body-sm-semibold" color="text-primary" className="shrink-0 tabular-nums leading-tight">
                                     {Math.round(dept.role_fill_rate_percent)}%
                                 </Text>
                             </div>
@@ -213,7 +124,6 @@ const ServiceDistribution = ({ departments = [] }: ServiceDistributionProps) => 
                 </div>
             </div>
 
-            {/* Role Coverage Modal */}
             <RoleCoverageModal
                 isOpen={modalOpen}
                 onClose={() => setModalOpen(false)}

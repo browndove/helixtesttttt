@@ -64,12 +64,12 @@ const TransferInsightPage = ({ data, loading = false }: TransferInsightPageProps
 
     return (
         <div className="flex flex-1 flex-col">
-            <div className="flex w-full flex-col gap-[15px]">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="flex w-full flex-col gap-4">
+                <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     {kpiData.map((kpi, index) => (
                         <div
                             key={kpi.title}
-                            className="animate-slide-in-up"
+                            className="h-full animate-slide-in-up"
                             style={{ animationDelay: `${index * 100}ms`, opacity: 0, animationFillMode: "forwards" }}
                         >
                             <KPICard {...kpi} />
@@ -77,30 +77,30 @@ const TransferInsightPage = ({ data, loading = false }: TransferInsightPageProps
                     ))}
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 xl:grid-cols-[2fr_1fr]">
+                <div className="grid grid-cols-1 items-stretch gap-4 xl:grid-cols-[2fr_1fr]">
                     <div
-                        className="animate-slide-in-up"
+                        className="h-full animate-slide-in-up"
                         style={{ animationDelay: "200ms", opacity: 0, animationFillMode: "forwards" }}
                     >
                         <TransferStatusChart data={data} loading={loading} />
                     </div>
                     <div
-                        className="animate-slide-in-up"
+                        className="h-full animate-slide-in-up"
                         style={{ animationDelay: "300ms", opacity: 0, animationFillMode: "forwards" }}
                     >
                         <TransferDirectionChart data={data} loading={loading} />
                     </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
                     <div
-                        className="animate-slide-in-up"
+                        className="h-full animate-slide-in-up"
                         style={{ animationDelay: "400ms", opacity: 0, animationFillMode: "forwards" }}
                     >
                         <TransferByFacilityChart data={data} loading={loading} />
                     </div>
                     <div
-                        className="animate-slide-in-up"
+                        className="h-full animate-slide-in-up"
                         style={{ animationDelay: "500ms", opacity: 0, animationFillMode: "forwards" }}
                     >
                         <TransferByRoleChart data={data} loading={loading} />

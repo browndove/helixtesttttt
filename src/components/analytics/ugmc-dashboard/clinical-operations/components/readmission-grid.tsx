@@ -71,7 +71,7 @@ const ReadmissionGrid = () => {
 		<>
 			{isFullscreen && (
 				<FullscreenOverlay onClose={() => setIsFullscreen(false)}>
-					<div className="bg-primary rounded-[18px] w-full max-w-6xl max-h-[90vh] overflow-auto p-6 flex flex-col gap-[2px]">{readmissionChartContent}</div>
+					<div className="bg-primary rounded-[14px] w-full max-w-6xl max-h-[90vh] overflow-auto p-6 flex flex-col gap-[2px]">{readmissionChartContent}</div>
 				</FullscreenOverlay>
 			)}
 			<div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: 16 }}>
@@ -81,7 +81,7 @@ const ReadmissionGrid = () => {
 
 				{/* Current Readmission Rate Card with Gradient Border */}
 				<div
-					className="flex flex-col justify-between w-full rounded-[18px] bg-primary"
+					className="flex flex-col justify-between w-full rounded-[14px] bg-primary"
 					style={{
 						gridColumn: 'span 3',
 						height: 320,

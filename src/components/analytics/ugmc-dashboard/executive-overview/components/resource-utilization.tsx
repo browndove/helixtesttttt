@@ -111,7 +111,7 @@ const ResourceUtilization = ({ departments = [] }: ResourceUtilizationProps) => 
     return (
         <div
             className={clsx(
-                "bg-primary rounded-[18px] border border-black/[0.08] flex flex-col justify-between h-full min-h-[250px] w-full",
+                "bg-primary rounded-[14px] border border-[rgba(15,23,42,0.08)] flex flex-col justify-between h-full min-h-[250px] w-full",
                 "transition-all duration-500",
                 isHovered && "border-black/[0.14]"
             )}

@@ -1,11 +1,9 @@
 'use client';
 
-import { useState, useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import Text from "@/components/analytics/text";
-import InfoTooltip from "@/components/analytics/info-tooltip";
-import { IoSearch } from "react-icons/io5";
 import { HiOutlineBellAlert, HiOutlineClock, HiOutlineEnvelopeOpen, HiOutlineChartBar, HiOutlinePhone } from "react-icons/hi2";
-import clsx from "clsx";
+import ChartCardHeader from "@/components/analytics/ui/ChartCardHeader";
 import {
     formatMinutes,
     pickTypicalMinutes,
@@ -33,120 +31,41 @@ function fmtMin(minutes: number | null | undefined): string {
 }
 
 const LiveUpdates = ({ responseTimes }: LiveUpdatesProps) => {
-    const [isHovered, setIsHovered] = useState(false);
-    const [visibleUpdates, setVisibleUpdates] = useState<number[]>([]);
-
     const root = responseTimes as Record<string, unknown> | undefined;
     const ackTypical = pickTypicalMinutes(resolveCriticalAckMinutes(root));
     const readCriticalTypical = pickTypicalMinutes(resolveReadMinutes(root, "critical"));
     const readStandardTypical = pickTypicalMinutes(resolveReadMinutes(root, "standard"));
     const readAllTypical = pickTypicalMinutes(resolveReadMinutes(root, "all"));
+    const calls = Number(responseTimes?.total_calls_made ?? 0);
 
-    const rtKey = JSON.stringify(responseTimes);
     const items = useMemo(() => [
-        {
-            label: "Critical Ack Time",
-            value: fmtMin(ackTypical),
-            icon: <HiOutlineBellAlert className="w-[18px] h-[18px] text-accent-red" />,
-            bg: "bg-[rgba(255,95,87,0.1)]",
-        },
-        {
-            label: "Critical Read Time",
-            value: fmtMin(readCriticalTypical),
-            icon: <HiOutlineClock className="w-[18px] h-[18px] text-accent-primary" />,
-            bg: "bg-[rgba(41,128,211,0.1)]",
-        },
-        {
-            label: "Non-Critical Read Time",
-            value: fmtMin(readStandardTypical),
-            icon: <HiOutlineEnvelopeOpen className="w-[18px] h-[18px] text-accent-green" />,
-            bg: "bg-[rgba(0,200,179,0.1)]",
-        },
-        {
-            label: "Overall Read Time",
-            value: fmtMin(readAllTypical),
-            icon: <HiOutlineChartBar className="w-[18px] h-[18px] text-accent-violet" />,
-            bg: "bg-[rgba(105,116,247,0.1)]",
-        },
-        {
-            label: "Total Calls Made",
-            value: (responseTimes?.total_calls_made ?? 0).toLocaleString(),
-            icon: <HiOutlinePhone className="w-[18px] h-[18px] text-accent-orange" />,
-            bg: "bg-[rgba(232,155,0,0.1)]",
-        },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    ], [rtKey, ackTypical, readCriticalTypical, readStandardTypical, readAllTypical, responseTimes?.total_calls_made]);
-
-    useEffect(() => {
-        setVisibleUpdates([]);
-        items.forEach((_, index) => {
-            setTimeout(() => {
-                setVisibleUpdates(prev => [...prev, index]);
-            }, 150 * (index + 1));
-        });
-    }, [items]);
+        { label: "Critical ack time", value: fmtMin(ackTypical), Icon: HiOutlineBellAlert },
+        { label: "Critical read time", value: fmtMin(readCriticalTypical), Icon: HiOutlineClock },
+        { label: "Non-critical read time", value: fmtMin(readStandardTypical), Icon: HiOutlineEnvelopeOpen },
+        { label: "Overall read time", value: fmtMin(readAllTypical), Icon: HiOutlineChartBar },
+        { label: "Total calls made", value: (Number.isFinite(calls) ? calls : 0).toLocaleString(), Icon: HiOutlinePhone },
+    ], [ackTypical, readCriticalTypical, readStandardTypical, readAllTypical, calls]);
 
     return (
-        <div 
-            className={clsx(
-                "bg-primary rounded-[18px] flex flex-col overflow-hidden",
-                "transition-all duration-500",
-                isHovered && "border-black/[0.14]"
-            )}
-            style={{ padding: 16, width: '100%', height: 'fit-content' }}
-            onMouseEnter={() => setIsHovered(true)}
-            onMouseLeave={() => setIsHovered(false)}
-        >
-            {/* Header */}
-            <div className="flex items-center justify-between relative z-10">
-                <div className="flex flex-col gap-0.5">
-                    <Text variant="body-md-semibold" color="text-primary">
-                        Response Times
-                    </Text>
-                    <Text variant="body-sm" color="text-secondary">
-                        Median acknowledgment & read times
-                    </Text>
-                </div>
-                <div className="flex items-center gap-2">
-                    <div className={clsx(
-                        "flex items-center justify-center size-[31px] bg-tertiary rounded-[8.378px]",
-                        "transition-all duration-300 cursor-pointer",
-                        "hover:bg-accent-primary/10 hover:scale-110"
-                    )}>
-                        <IoSearch className="w-[13px] h-[13px] text-text-primary" />
-                    </div>
-                </div>
-            </div>
+        <div className="flex w-full flex-col overflow-hidden rounded-[14px] border border-[rgba(15,23,42,0.08)] bg-primary p-4">
+            <ChartCardHeader title="Response Times" subtitle="Median acknowledgment & read times" infoText={infoText} />
 
-            {/* Response times list */}
-            <div className="flex flex-col relative z-10 mt-3">
-                {items.map((item, index) => (
-                    <div 
-                        key={item.label}
-                        className={clsx(
-                            "transition-all duration-500",
-                            index < items.length - 1 && "border-b border-[var(--bg-tertiary)]",
-                            visibleUpdates.includes(index) 
-                                ? "opacity-100 translate-x-0" 
-                                : "opacity-0 -translate-x-4"
-                        )}
-                        style={{ padding: '10px 0', transitionDelay: `${index * 50}ms` }}
+            <div className="mt-2 flex flex-col">
+                {items.map(({ label, value, Icon }, index) => (
+                    <div
+                        key={label}
+                        className={index < items.length - 1 ? "border-b border-[rgba(15,23,42,0.06)] py-2.5" : "py-2.5"}
                     >
-                        <div className="flex items-center gap-3">
-                            <div className={clsx(
-                                "flex items-center justify-center rounded-lg shrink-0",
-                                item.bg
-                            )} style={{ width: 36, height: 36 }}>
-                                {item.icon}
+                        <div className="flex items-center gap-2.5">
+                            <div className="flex size-[30px] shrink-0 items-center justify-center rounded-[8px] bg-[rgba(41,128,211,0.1)]">
+                                <Icon className="h-4 w-4 text-[#2980d3]" aria-hidden />
                             </div>
-                            <div className="flex flex-col gap-0.5 flex-1 min-w-0">
-                                <Text variant="body-sm" color="text-primary" className="truncate">
-                                    {item.label}
-                                </Text>
-                                <Text variant="body-sm" color="text-secondary">
-                                    {item.value}
-                                </Text>
-                            </div>
+                            <Text variant="body-sm" color="text-secondary" className="min-w-0 flex-1 truncate">
+                                {label}
+                            </Text>
+                            <Text variant="body-sm-semibold" color="text-primary" className="shrink-0 tabular-nums">
+                                {value}
+                            </Text>
                         </div>
                     </div>
                 ))}

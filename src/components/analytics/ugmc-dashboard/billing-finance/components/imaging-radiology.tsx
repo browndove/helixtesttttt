@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import DashboardCard from "@/components/analytics/ugmc-dashboard/shared/dashboard-card";
-import Text from "@/components/analytics/text";
+import ChartCardHeader, { ChartBadge } from "@/components/analytics/ui/ChartCardHeader";
+import { SERIES, chartOptions } from "@/components/analytics/ui/analytics-theme";
 import { buildNiceTimeAxisScale } from "@/lib/analytics/nice-chart-axis";
 import {
     minutesSinceMidnightToClock,
@@ -13,17 +14,8 @@ import {
     resolveSignOutMinutes,
     roleHasSignInOutData,
 } from "@/lib/analytics/distribution-metrics";
-import { IoCheckmarkCircle, IoTrailSign } from "react-icons/io5";
 
 const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
-
-/** Fixed light palette for this chart — ignores app dark/blue theme */
-const LIGHT = {
-    ink: "#1a2332",
-    muted: "#64748b",
-    grid: "#e2e8f0",
-    cardBg: "#ffffff",
-} as const;
 
 type RoleSignMetric = {
     role_id?: string;
@@ -113,69 +105,31 @@ export default function ImagingRadiology({ data }: { data?: SignInOutData }) {
     const chartHeight = narrow ? 170 : 210;
     const hasChartData = plottedMinutes.length > 0 && categories.length > 0;
 
-    const options: ApexCharts.ApexOptions = {
-        theme: { mode: "light" },
-        chart: {
-            type: "bar",
-            toolbar: { show: false },
-            stacked: false,
-            background: LIGHT.cardBg,
-            foreColor: LIGHT.muted,
-            fontFamily: "system-ui, -apple-system, sans-serif",
-        },
-        plotOptions: {
-            bar: {
-                horizontal: false,
-                columnWidth: "48%",
-                borderRadius: 4,
-            },
-        },
-        dataLabels: { enabled: false },
-        stroke: { show: false },
+    const options = chartOptions({
+        chart: { type: "bar", stacked: false },
+        colors: [SERIES[0], SERIES[1]],
+        plotOptions: { bar: { horizontal: false, columnWidth: "48%" } },
+        stroke: { show: true, width: 2, colors: ["transparent"] },
         xaxis: {
             categories: chartCategories.length ? chartCategories : [],
             labels: {
-                style: { colors: LIGHT.muted, fontSize: narrow ? "9px" : "11px", fontFamily: "system-ui, -apple-system, sans-serif" },
                 rotate: narrow ? -35 : 0,
                 rotateAlways: narrow,
                 hideOverlappingLabels: false,
                 trim: true,
                 maxHeight: narrow ? 56 : 64,
             },
-            axisBorder: { show: false },
-            axisTicks: { show: false },
         },
         yaxis: {
             min: yAxisMin,
             max: yAxisMax,
             stepSize: yAxisStep,
-            labels: {
-                style: { colors: LIGHT.muted, fontSize: narrow ? "9px" : "10px", fontFamily: "system-ui, -apple-system, sans-serif" },
-                formatter: (v) => formatClockAxis(v),
-            },
-        },
-        grid: {
-            borderColor: LIGHT.grid,
-            strokeDashArray: 4,
-            padding: { top: 4, right: 4, bottom: 4, left: 4 },
-            xaxis: { lines: { show: false } },
-            yaxis: { lines: { show: true } },
-        },
-        colors: ["#FF6258", "#00C8B3"],
-        legend: {
-            show: true,
-            position: "bottom",
-            horizontalAlign: "center",
-            markers: { size: 8 },
-            labels: { colors: LIGHT.muted },
+            labels: { formatter: (v: number) => formatClockAxis(v) },
         },
         tooltip: {
-            theme: "light",
-            y: {
-                formatter: (v) => (v > 0 ? formatClock(v) : "—"),
-            },
+            y: { formatter: (v: number) => (v > 0 ? formatClock(v) : "—") },
         },
-    };
+    });
 
     const series = [
         {
@@ -188,62 +142,35 @@ export default function ImagingRadiology({ data }: { data?: SignInOutData }) {
         },
     ];
 
+    const stats = [
+        { label: "Average sign-in", value: formatClock(globalSignIn) },
+        { label: "Average sign-out", value: formatClock(globalSignOut) },
+        { label: "Roles displayed", value: String(roleCount) },
+    ];
+
     return (
-        <DashboardCard
-            padding="none"
-            className="flex h-full min-h-0 w-full min-w-0 flex-col gap-3"
-            style={{ boxSizing: "border-box", padding: 16 }}
-        >
-            <div className="flex items-center justify-between gap-2">
-                <Text variant="body-md-semibold" color="text-primary">Role Sign-In / Sign-Out Averages</Text>
-                <div className="rounded-full px-2 py-0.5 shrink-0" style={{ backgroundColor: "#e8f3ff" }}>
-                    <Text variant="body-sm" color="accent-primary">Live</Text>
-                </div>
+        <DashboardCard padding="none" className="flex h-full min-h-0 w-full min-w-0 flex-col" style={{ padding: 16, gap: 14 }}>
+            <ChartCardHeader
+                title="Role Sign-In / Sign-Out Averages"
+                subtitle="Typical sign-in and sign-out time per role (UTC)"
+                actions={<ChartBadge tone="good">Live</ChartBadge>}
+            />
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {stats.map(stat => (
+                    <div key={stat.label} className="min-w-0 rounded-[10px] bg-secondary px-3 py-2">
+                        <div className="truncate text-[12px] text-text-secondary">{stat.label}</div>
+                        <div className="truncate text-[16px] font-semibold tabular-nums text-text-primary">{stat.value}</div>
+                    </div>
+                ))}
             </div>
 
-            <div className="imaging-radiology-stats flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                <div
-                    className="imaging-radiology-stat rounded-[8px]"
-                    style={{ padding: "8px 12px", backgroundColor: "#f8fafc", border: "1px solid #e2e8f0" }}
-                >
-                    <Text variant="body-sm" color="text-secondary">Average Sign-In</Text>
-                    <div className="flex items-center gap-2">
-                        <Text variant="body-md-semibold" color="text-primary">{formatClock(globalSignIn)}</Text>
-                        <IoCheckmarkCircle className="text-accent-green" />
-                    </div>
-                </div>
-                <div
-                    className="imaging-radiology-stat rounded-[8px]"
-                    style={{ padding: "8px 12px", backgroundColor: "#f8fafc", border: "1px solid #e2e8f0" }}
-                >
-                    <Text variant="body-sm" color="text-secondary">Average Sign-Out</Text>
-                    <div className="flex items-center gap-2">
-                        <Text variant="body-md-semibold" color="text-primary">{formatClock(globalSignOut)}</Text>
-                        <IoTrailSign className="text-text-secondary" />
-                    </div>
-                </div>
-                <div
-                    className="imaging-radiology-stat rounded-[8px]"
-                    style={{ padding: "8px 12px", backgroundColor: "#f8fafc", border: "1px solid #e2e8f0" }}
-                >
-                    <Text variant="body-sm" color="text-secondary">Roles Displayed</Text>
-                    <div className="flex items-center gap-2">
-                        <Text variant="body-md-semibold" color="text-primary">{roleCount}</Text>
-                    </div>
-                </div>
-            </div>
-
-            <div className="min-h-0 min-w-0 w-full" style={{ height: chartHeight }}>
+            <div className="min-h-0 w-full min-w-0 flex-1" style={{ minHeight: chartHeight }}>
                 {hasChartData ? (
                     <Chart options={options} series={series} type="bar" height={chartHeight} width="100%" />
                 ) : (
-                    <div
-                        className="flex h-full items-center justify-center rounded-[8px] border border-dashed"
-                        style={{ borderColor: LIGHT.grid, backgroundColor: "#f8fafc" }}
-                    >
-                        <Text variant="body-sm" color="text-secondary">
-                            No per-role sign-in or sign-out data for this period.
-                        </Text>
+                    <div className="flex h-full items-center justify-center rounded-[10px] border border-dashed border-tertiary px-4 text-center text-[12px] text-text-secondary" style={{ minHeight: chartHeight }}>
+                        No per-role sign-in or sign-out data for this period.
                     </div>
                 )}
             </div>

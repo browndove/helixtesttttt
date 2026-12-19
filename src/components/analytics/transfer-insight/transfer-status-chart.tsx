@@ -2,12 +2,13 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import Text from "@/components/analytics/text";
 import DashboardCard from "@/components/analytics/safety-reports/dashboard-card";
 import { RiExpandDiagonalLine } from "react-icons/ri";
 import { GrContract } from "react-icons/gr";
 import type { TransferMetricsData } from "@/lib/analytics/transfer-metrics";
-import { baseChartOptions, chartLabelStyle } from "./chart-theme";
+import { chartLabelStyle } from "./chart-theme";
+import { STATUS, chartOptions, barColumnWidth } from "@/components/analytics/ui/analytics-theme";
+import ChartCardHeader from "@/components/analytics/ui/ChartCardHeader";
 
 const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
 
@@ -17,43 +18,24 @@ type TransferStatusChartProps = {
 };
 
 function buildOptions(isModal: boolean, max: number): ApexCharts.ApexOptions {
-    return {
-        ...baseChartOptions,
-        chart: {
-            ...baseChartOptions.chart,
-            type: "bar",
-            height: isModal ? 500 : 280,
-        },
-        colors: ["#00C8B3", "#FF5F57", "#FFCA57"],
-        plotOptions: {
-            bar: {
-                borderRadius: 4,
-                borderRadiusApplication: "end",
-                columnWidth: "45%",
-                distributed: true,
-            },
-        },
+    return chartOptions({
+        chart: { type: "bar", height: isModal ? 500 : 280 },
+        // Status colours, each named on the axis: accepted good, declined bad, pending waiting.
+        colors: [STATUS.good, STATUS.critical, STATUS.warning],
+        plotOptions: { bar: { columnWidth: barColumnWidth(3), distributed: true } },
         xaxis: {
             categories: ["Accepted", "Declined", "Pending"],
-            axisBorder: { show: false },
-            axisTicks: { show: false },
             labels: { style: chartLabelStyle },
         },
         yaxis: {
             min: 0,
             max: Math.max(max, 4),
             tickAmount: 4,
-            labels: {
-                style: chartLabelStyle,
-                formatter: (val) => Math.round(val).toString(),
-            },
+            labels: { style: chartLabelStyle, formatter: (val) => Math.round(val).toString() },
         },
         legend: { show: false },
-        tooltip: {
-            ...baseChartOptions.tooltip,
-            y: { formatter: (val) => `${val} requests` },
-        },
-    };
+        tooltip: { y: { formatter: (val) => `${val} requests` } },
+    });
 }
 
 const TransferStatusChart = ({ data, loading }: TransferStatusChartProps) => {
@@ -67,28 +49,21 @@ const TransferStatusChart = ({ data, loading }: TransferStatusChartProps) => {
 
     const chartContent = (isModal: boolean) => (
         <>
-            <div className="flex items-start justify-between">
-                <div className="flex flex-col gap-[2px]">
-                    <Text variant={isModal ? "body-lg-semibold" : "body-md-semibold"} color="text-primary" className="font-bold">
-                        Request Status
-                    </Text>
-                    <Text variant="body-sm" color="text-secondary">
-                        Accepted, declined, and pending · Selected period
-                    </Text>
-                </div>
-                <button
-                    type="button"
-                    onClick={() => setIsMaximized(!isModal)}
-                    className="flex size-[30px] cursor-pointer items-center justify-center rounded-[10px] bg-secondary transition-colors hover:bg-tertiary"
-                    title={isModal ? "Close" : "Maximize"}
-                >
-                    {isModal ? (
-                        <GrContract className="size-4 text-text-primary" />
-                    ) : (
-                        <RiExpandDiagonalLine className="size-4 text-text-primary" />
-                    )}
-                </button>
-            </div>
+            <ChartCardHeader
+                title="Request Status"
+                subtitle="Accepted, declined and pending · Selected period"
+                actions={(
+                    <button
+                        type="button"
+                        onClick={() => setIsMaximized(!isModal)}
+                        className="flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-text-secondary transition-colors hover:bg-secondary hover:text-text-primary"
+                        title={isModal ? "Close" : "Expand"}
+                        aria-label={isModal ? "Close" : "Expand chart"}
+                    >
+                        {isModal ? <GrContract className="size-3.5" /> : <RiExpandDiagonalLine className="size-4" />}
+                    </button>
+                )}
+            />
             {loading ? (
                 <div className="flex h-[280px] items-center justify-center">
                     <div className="h-8 w-8 animate-spin rounded-full border-2 border-accent-primary border-t-transparent" />
@@ -103,7 +78,7 @@ const TransferStatusChart = ({ data, loading }: TransferStatusChartProps) => {
 
     return (
         <>
-            <DashboardCard className="flex flex-col gap-[15px]" padding="lg">
+            <DashboardCard className="flex h-full flex-col gap-4" padding="md">
                 {chartContent(false)}
             </DashboardCard>
             {isMaximized && (
@@ -113,7 +88,7 @@ const TransferStatusChart = ({ data, loading }: TransferStatusChartProps) => {
                     role="presentation"
                 >
                     <div
-                        className="flex max-h-[90vh] w-full max-w-5xl flex-col gap-[15px] overflow-auto rounded-[20px] bg-primary p-6 shadow-2xl"
+                        className="flex max-h-[90vh] w-full max-w-5xl flex-col gap-4 overflow-auto rounded-[14px] bg-primary p-6 shadow-2xl"
                         onClick={(e) => e.stopPropagation()}
                     >
                         {chartContent(true)}

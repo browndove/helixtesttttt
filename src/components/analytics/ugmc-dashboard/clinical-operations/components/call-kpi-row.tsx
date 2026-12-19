@@ -14,7 +14,12 @@ import {
     hasAnsweredDuration,
     truncateLabel,
 } from "./call-metrics-helpers";
-import SubscriptionCard from "./subscription-card";
+import AnalyticsKpiCard from "@/components/analytics/ui/AnalyticsKpiCard";
+
+const fmtAmount = (amount: string) => {
+    const n = Number(amount.replace(/,/g, ""));
+    return Number.isFinite(n) ? n.toLocaleString() : amount;
+};
 
 export type CallKpiInput = {
     total_calls_made?: number;
@@ -52,8 +57,6 @@ const CallKPIRow = ({ data }: { data?: CallKpiInput }) => {
 
         return [
             {
-                badge: "TC",
-                badgeColor: "purple" as const,
                 title: "Total Calls Placed",
                 provider: hasCallData ? "Facility call volume" : "Across all roles",
                 amount: data != null ? String(displayTotal) : undefined,
@@ -68,8 +71,6 @@ const CallKPIRow = ({ data }: { data?: CallKpiInput }) => {
                 infoText: "All call sessions started in the selected period.",
             },
             {
-                badge: "AD",
-                badgeColor: "teal" as const,
                 title: "Avg Call Duration",
                 provider: hasAnswered ? "Typical answered call" : "Answered sessions only",
                 displayValue:
@@ -87,8 +88,6 @@ const CallKPIRow = ({ data }: { data?: CallKpiInput }) => {
                     "Median duration of answered calls. Middle 50% lasted between Q1 and Q3.",
             },
             {
-                badge: "AR",
-                badgeColor: "coral" as const,
                 title: "Answer Rate",
                 provider: "Outbound sessions — answered vs unanswered",
                 displayValue:
@@ -104,8 +103,6 @@ const CallKPIRow = ({ data }: { data?: CallKpiInput }) => {
                     "Share of resolved calls that connected. Still-ringing calls are excluded from the denominator.",
             },
             {
-                badge: "TR",
-                badgeColor: "green" as const,
                 title: "Top Calling Role",
                 provider: topRole ? truncateLabel(topRole.name) : "No role data",
                 amount: topRole ? String(topRole.calls) : undefined,
@@ -118,27 +115,28 @@ const CallKPIRow = ({ data }: { data?: CallKpiInput }) => {
     }, [data]);
 
     return (
-        <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {cards.map((card, index) => (
                 <div
                     key={card.title}
-                    className="animate-slide-in-up"
+                    className="h-full min-w-0 animate-slide-in-up"
                     style={{
-                        animationDelay: `${index * 100}ms`,
+                        animationDelay: `${index * 80}ms`,
                         opacity: 0,
                         animationFillMode: "forwards",
                     }}
                 >
-                    <SubscriptionCard
-                        badge={card.badge}
-                        badgeColor={card.badgeColor}
-                        title={card.title}
-                        provider={card.provider}
-                        amount={card.amount}
-                        displayValue={card.displayValue}
-                        footerLabel={card.footerLabel}
-                        footerValue={card.footerValue}
+                    <AnalyticsKpiCard
+                        label={card.title}
+                        value={card.displayValue ?? (card.amount != null ? fmtAmount(card.amount) : "—")}
+                        subtitle={card.provider}
                         infoText={card.infoText}
+                        footer={
+                            <div className="flex items-center justify-between gap-2 text-[12px]">
+                                <span className="text-text-secondary">{card.footerLabel}</span>
+                                <span className="truncate font-semibold tabular-nums text-text-primary">{card.footerValue}</span>
+                            </div>
+                        }
                     />
                 </div>
             ))}

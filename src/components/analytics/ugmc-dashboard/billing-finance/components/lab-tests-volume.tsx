@@ -3,8 +3,8 @@
 import { useMemo } from "react";
 import dynamic from "next/dynamic";
 import DashboardCard from "@/components/analytics/ugmc-dashboard/shared/dashboard-card";
-import Text from "@/components/analytics/text";
-import { IoCheckmarkCircle, IoTime } from "react-icons/io5";
+import ChartCardHeader from "@/components/analytics/ui/ChartCardHeader";
+import { BLUE, chartOptions } from "@/components/analytics/ui/analytics-theme";
 import {
     fillDailyMessageVolumePeriod,
     fillDailyMessageVolumeRange,
@@ -92,35 +92,18 @@ export default function LabTestsVolume({ data }: { data?: any }) {
     const pendingStandard = parsedDaily.length ? parsedDaily[parsedDaily.length - 1].value : 0;
     const labelStep = Math.max(1, Math.ceil(dateCategories.length / 6));
 
-    const options: ApexCharts.ApexOptions = {
-        theme: { mode: "light" },
-        chart: {
-            type: "area",
-            toolbar: { show: false },
-            zoom: { enabled: false },
-            sparkline: { enabled: false },
-            background: "transparent",
-            foreColor: "var(--text-secondary)",
-            fontFamily: "system-ui, -apple-system, sans-serif",
-        },
-        stroke: { curve: "smooth", width: 3, colors: ["#2E8BDF"] },
+    const options = chartOptions({
+        chart: { type: "area" },
+        colors: [BLUE[500]],
+        stroke: { width: 2 },
         fill: {
             type: "gradient",
-            gradient: {
-                shade: "light",
-                type: "vertical",
-                shadeIntensity: 0.2,
-                opacityFrom: 0.55,
-                opacityTo: 0.1,
-                stops: [0, 100],
-            },
+            gradient: { shade: "light", type: "vertical", shadeIntensity: 0, opacityFrom: 0.22, opacityTo: 0.02, stops: [0, 100] },
         },
-        dataLabels: { enabled: false },
-        markers: { size: useWeekly ? 4 : 0, hover: { size: 5 }, colors: ["#2E8BDF"] },
+        markers: { size: useWeekly ? 3 : 0 },
         xaxis: {
             categories: dateCategories,
             labels: {
-                style: { colors: "var(--text-secondary)", fontSize: "10px", fontFamily: "system-ui, -apple-system, sans-serif" },
                 hideOverlappingLabels: true,
                 formatter: (value: string, _timestamp?: number, opts?: any) => {
                     const idx = opts?.dataPointIndex ?? 0;
@@ -130,88 +113,57 @@ export default function LabTestsVolume({ data }: { data?: any }) {
                     return parsed.toLocaleDateString("en-US", { month: "short", day: "numeric" });
                 },
             },
-            axisBorder: { show: false },
-            axisTicks: { show: false },
         },
         yaxis: {
             min: 0,
             max: yAxisMax,
             tickAmount: 4,
-            labels: {
-                style: { colors: "var(--text-secondary)", fontSize: "10px", fontFamily: "system-ui, -apple-system, sans-serif" },
-                formatter: (v) => String(Math.round(v)),
-            },
+            labels: { formatter: (v: number) => String(Math.round(v)) },
         },
-        grid: {
-            borderColor: "var(--bg-tertiary)",
-            strokeDashArray: 4,
-            xaxis: { lines: { show: false } },
-            yaxis: { lines: { show: true } },
-        },
+        legend: { show: false },
         tooltip: {
-            enabled: true,
-            theme: "light",
             x: {
-                formatter: (value: string) => {
+                formatter: (value: string | number) => {
                     const parsed = toDate(value);
-                    if (!parsed) return value;
+                    if (!parsed) return String(value);
                     if (useWeekly) {
-                        return `Week of ${parsed.toLocaleDateString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                            year: "numeric",
-                        })}`;
+                        return `Week of ${parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
                     }
-                    return parsed.toLocaleDateString("en-US", {
-                        weekday: "short",
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                    });
+                    return parsed.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
                 },
             },
         },
-        colors: ["#2E8BDF"],
-        legend: { show: false },
-    };
+    });
 
     const series = [{ name: useWeekly ? "Weekly Standard Messages" : "Daily Standard Messages", data: standardSeries }];
 
-    return (
-        <DashboardCard
-            padding="none"
-            className="flex h-full min-h-0 w-full min-w-0 flex-col gap-3"
-            style={{ padding: 18 }}
-        >
-            <Text variant="body-md-semibold" color="text-primary">
-                {useWeekly ? "Standard Messages by Week" : "Standard Messages by Day"}
-            </Text>
+    const stats = [
+        { label: "Median response time", value: fmtMin(responseMinutes(data, "reply_all", ["avg_reply_response_minutes_all"]) ?? undefined) },
+        { label: "Latest day standard messages", value: pendingStandard.toLocaleString() },
+    ];
 
-            <div className="flex items-center gap-3">
-                <div className="rounded-[8px] bg-secondary px-3 py-2">
-                    <Text variant="body-sm" color="text-secondary">Median response time</Text>
-                    <div className="flex items-center gap-2">
-                        <Text variant="body-md-semibold" color="text-primary">{fmtMin(responseMinutes(data, "reply_all", ["avg_reply_response_minutes_all"]) ?? undefined)}</Text>
-                        <IoTime className="text-text-secondary" />
+    return (
+        <DashboardCard padding="none" className="flex h-full min-h-0 w-full min-w-0 flex-col" style={{ padding: 16, gap: 14 }}>
+            <ChartCardHeader
+                title={useWeekly ? "Standard Messages by Week" : "Standard Messages by Day"}
+                subtitle="Standard (non-critical) messages sent"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+                {stats.map(stat => (
+                    <div key={stat.label} className="min-w-0 rounded-[10px] bg-secondary px-3 py-2">
+                        <div className="truncate text-[12px] text-text-secondary">{stat.label}</div>
+                        <div className="text-[16px] font-semibold tabular-nums text-text-primary">{stat.value}</div>
                     </div>
-                </div>
-                <div className="rounded-[8px] bg-secondary px-3 py-2">
-                    <Text variant="body-sm" color="text-secondary">Latest Day Standard Messages</Text>
-                    <div className="flex items-center gap-2">
-                        <Text variant="body-md-semibold" color="text-primary">{pendingStandard}</Text>
-                        <IoCheckmarkCircle className="text-accent-primary" />
-                    </div>
-                </div>
+                ))}
             </div>
 
-            <div className="min-h-[200px] w-full min-w-0 flex-1 lg:min-h-[220px]">
+            <div className="min-h-[220px] w-full min-w-0 flex-1">
                 {hasChartData ? (
                     <Chart options={options} series={series} type="area" height="100%" width="100%" />
                 ) : (
-                    <div className="flex h-full min-h-[200px] items-center justify-center rounded-[8px] border border-dashed border-tertiary bg-secondary/30 px-4">
-                        <Text variant="body-sm" color="text-secondary" className="text-center">
-                            No standard message volume for this period.
-                        </Text>
+                    <div className="flex h-full min-h-[220px] items-center justify-center rounded-[10px] border border-dashed border-tertiary px-4 text-center text-[12px] text-text-secondary">
+                        No standard message volume for this period.
                     </div>
                 )}
             </div>

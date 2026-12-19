@@ -103,11 +103,11 @@ const InfectionsGrid = () => {
 		<>
 			{isFullscreen && (
 				<FullscreenOverlay onClose={() => setIsFullscreen(false)}>
-					<div className="bg-primary rounded-[18px] w-full max-w-6xl max-h-[90vh] overflow-auto p-6 flex flex-col gap-[15px]">{infectionsChartContent}</div>
+					<div className="bg-primary rounded-[14px] w-full max-w-6xl max-h-[90vh] overflow-auto p-6 flex flex-col gap-[15px]">{infectionsChartContent}</div>
 				</FullscreenOverlay>
 			)}
 			<div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: 16 }}>
-				<DashboardCard padding="none" className="rounded-[18px] flex flex-col" style={{ padding: 15, height: 360, gap: 15, gridColumn: 'span 9' }}>
+				<DashboardCard padding="none" className="rounded-[14px] flex flex-col" style={{ padding: 15, height: 360, gap: 15, gridColumn: 'span 9' }}>
 					{infectionsChartContent}
 				</DashboardCard>
 				<DashboardCard padding="none" className="" style={{ padding: 16, height: 360, gridColumn: 'span 3' }}>

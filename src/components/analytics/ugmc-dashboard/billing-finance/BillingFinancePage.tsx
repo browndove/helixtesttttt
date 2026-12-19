@@ -25,7 +25,7 @@ function formatTime(minutes: number | null): string {
     return minutesSinceMidnightToClock(minutes).replace(" UTC", "");
 }
 
-const BillingFinancePage = ({ data, onEditRole }: { data?: any; onEditRole?: (role: any) => void }) => {
+const BillingFinancePage = ({ data, onEditRole, afterKpis }: { data?: any; onEditRole?: (role: any) => void; afterKpis?: React.ReactNode }) => {
     const kpiData = [
         {
             title: "Total Active Users",
@@ -59,69 +59,55 @@ const BillingFinancePage = ({ data, onEditRole }: { data?: any; onEditRole?: (ro
 
     return (
         <div className="flex w-full min-w-0 flex-col gap-4">
-            {/* KPI Cards */}
+            {/* KPI cards */}
             <div className="grid w-full min-w-0 grid-cols-1 items-stretch gap-4 sm:grid-cols-[repeat(2,minmax(0,1fr))] xl:grid-cols-[repeat(4,minmax(0,1fr))]">
                 {kpiData.map((kpi, index) => (
-                    <div
-                        key={index}
-                        className="min-w-0 w-full h-full min-h-[120px] [&>*]:min-w-0 [&>*]:w-full animate-slide-in-up"
-                        style={{ animationDelay: `${index * 100}ms`, opacity: 0, animationFillMode: 'forwards' }}
-                    >
+                    <Cell key={kpi.title} delay={index * 60}>
                         <KPICard {...kpi} />
-                    </div>
+                    </Cell>
                 ))}
             </div>
 
-            {/* Clinical Operations charts under Staffing & Coverage KPIs */}
+            {afterKpis ? <Cell delay={120}>{afterKpis}</Cell> : null}
+
+            {/* Messages by week + role sign-in / sign-out */}
             <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-                <div
-                    className="flex min-h-0 min-w-0 animate-slide-in-up"
-                    style={{ animationDelay: '150ms', opacity: 0, animationFillMode: 'forwards' }}
-                >
-                    <LabTestsVolume data={data} />
-                </div>
-                <div
-                    className="flex min-h-0 min-w-0 animate-slide-in-up"
-                    style={{ animationDelay: '180ms', opacity: 0, animationFillMode: 'forwards' }}
-                >
-                    <ImagingRadiology data={data} />
-                </div>
+                <Cell delay={150}><LabTestsVolume data={data} /></Cell>
+                <Cell delay={180}><ImagingRadiology data={data} /></Cell>
             </div>
 
-            {/* Role Coverage Chart + Top Rejection Reasons */}
-            <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                <div className="animate-slide-in-up" style={{ animationDelay: '200ms', opacity: 0, animationFillMode: 'forwards' }}>
-                    <RoleCoverageChart data={data} />
-                </div>
-                <div className="animate-slide-in-up" style={{ animationDelay: '300ms', opacity: 0, animationFillMode: 'forwards' }}>
-                    <TopRejectionReasons data={data} />
-                </div>
+            {/* Escalation risk by role + messages by role */}
+            <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                <Cell delay={210}><RoleCoverageChart data={data} /></Cell>
+                <Cell delay={240}><TopRejectionReasons data={data} /></Cell>
             </div>
 
-            {/* Outstanding Reimbursement + Claims Owed */}
-            <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
-                <div className="animate-slide-in-up" style={{ animationDelay: '400ms', opacity: 0, animationFillMode: 'forwards' }}>
-                    <OutstandingReimbursement data={data} />
-                </div>
-                <div className="animate-slide-in-up" style={{ animationDelay: '500ms', opacity: 0, animationFillMode: 'forwards' }}>
-                    <ClaimsOwedByDepartment data={data} onEditRole={onEditRole} />
-                </div>
+            {/* Department coverage + role assignment status */}
+            <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+                <Cell delay={270}><OutstandingReimbursement data={data} /></Cell>
+                <Cell delay={300}><ClaimsOwedByDepartment data={data} onEditRole={onEditRole} /></Cell>
             </div>
 
-            {/* Subscription Spend + Top Vendors + Spending by Category */}
-            <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
-                <div className="animate-slide-in-up" style={{ animationDelay: '600ms', opacity: 0, animationFillMode: 'forwards' }}>
-                    <SubscriptionSpend data={data} />
-                </div>
-                <div className="animate-slide-in-up" style={{ animationDelay: '700ms', opacity: 0, animationFillMode: 'forwards' }}>
-                    <TopVendors data={data} />
-                </div>
-                <div className="animate-slide-in-up" style={{ animationDelay: '800ms', opacity: 0, animationFillMode: 'forwards' }}>
-                    <SpendingByCategory data={data} />
-                </div>
+            {/* Response times + top escalated roles + message volume */}
+            <div className="grid min-w-0 grid-cols-1 items-stretch gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                <Cell delay={330}><SubscriptionSpend data={data} /></Cell>
+                <Cell delay={360}><TopVendors data={data} /></Cell>
+                <Cell delay={390}><SpendingByCategory data={data} /></Cell>
             </div>
         </div>
     );
 };
+
+/** A grid cell that fades in and lets its card fill the row's height. */
+function Cell({ children, delay = 0 }: { children: React.ReactNode; delay?: number }) {
+    return (
+        <div
+            className="flex min-h-0 min-w-0 animate-slide-in-up [&>*]:w-full [&>*]:min-w-0"
+            style={{ animationDelay: `${delay}ms`, opacity: 0, animationFillMode: "forwards" }}
+        >
+            {children}
+        </div>
+    );
+}
 
 export default BillingFinancePage;

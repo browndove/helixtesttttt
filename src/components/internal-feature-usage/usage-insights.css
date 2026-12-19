@@ -1,11 +1,6 @@
 /* "Who uses what" panel on the internal Feature usage page.
    Tokens (--fx-*), panel, horizontal-bar (.fx-hbar) and tooltip styles come from feature-usage.css. */
 
-.fx-page {
-  --ui-upset-label: 168px;
-  --ui-upset-col: 46px;
-}
-
 .ui-who__grid {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
@@ -20,11 +15,6 @@
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--fx-line-soft);
-}
-
-.ui-who__combos {
-  grid-column: 1 / -1;
-  border-top: 1px solid var(--fx-line-soft);
 }
 
 .ui-who__block-head {
@@ -48,38 +38,8 @@
   color: var(--fx-ink-3);
 }
 
-.ui-who__legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--fx-ink-2);
-}
-
-.ui-who__legend i {
-  width: 9px;
-  height: 9px;
-  margin-left: 8px;
-  background: var(--fx-ink-2);
-}
-
-.ui-who__legend i:first-child {
-  margin-left: 0;
-}
-
-.ui-who__legend .is-only {
-  opacity: 0.4;
-}
-
-.ui-overlap__hint {
-  margin: -6px 0 8px;
-  font-size: 11px;
-  color: var(--fx-ink-3);
-}
-
-/* Per-feature stacked bars: the feature's own colour, solid for "also used others",
-   the same colour lightened for "only this". */
-.ui-reach {
+/* Per-feature stacked bars: the feature's own colour,
+solid for "also used others" {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -87,161 +47,8 @@
   flex-direction: column;
 }
 
-.ui-reach li {
-  display: grid;
-  grid-template-columns: minmax(110px, 170px) minmax(0, 1fr);
-  align-items: stretch;
-  gap: 8px;
-  height: 22px;
-  outline: none;
-  cursor: default;
-}
-
-.ui-reach li.ui-reach__axis {
-  height: auto;
-}
-
-.ui-reach li:not(.ui-reach__axis):hover,
-.ui-reach li:focus-visible {
-  background: var(--fx-fill-soft);
-}
-
-.ui-reach__name {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--fx-ink);
-}
-
-.ui-reach__name > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ui-reach__bar {
-  background: none;
-}
-
-.ui-reach__bar span {
-  height: 100%;
-  min-width: 1px;
-  background: var(--ui-feature, var(--fx-mark));
-}
-
-.ui-reach__bar .is-only {
-  opacity: 0.4;
-}
-
-/* UpSet: bars on top, a dot row per feature underneath */
-.ui-upset-scroll {
+/* UpSet: bars on top {
   overflow-x: auto;
-}
-
-.ui-upset {
-  display: grid;
-  grid-template-columns: var(--ui-upset-label) repeat(var(--ui-upset-cols, 10), minmax(var(--ui-upset-col), 1fr));
-  grid-template-rows: 120px;
-  grid-auto-rows: 22px;
-  column-gap: 0;
-  min-width: max-content;
-  width: 100%;
-}
-
-.ui-upset__corner {
-  grid-row: 1;
-  border-bottom: 1px solid var(--fx-line-strong);
-}
-
-.ui-upset__bar-cell {
-  grid-row: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
-  border-bottom: 1px solid var(--fx-line-strong);
-  outline: none;
-  cursor: default;
-}
-
-.ui-upset__bar-cell:hover,
-.ui-upset__bar-cell:focus-visible {
-  background: var(--fx-fill-soft);
-}
-
-.ui-upset__count {
-  margin-bottom: 3px;
-  font-size: 11px;
-  color: var(--fx-ink);
-}
-
-.ui-upset__bar {
-  width: 26px;
-  min-height: 1px;
-  max-height: calc(100% - 20px);
-  background: var(--fx-mark);
-}
-
-.ui-upset__row {
-  display: contents;
-}
-
-.ui-upset__label {
-  grid-column: 1;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding-right: 10px;
-  font-size: 12px;
-  color: var(--fx-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border-bottom: 1px solid var(--fx-line-soft);
-}
-
-.ui-upset__cell {
-  position: relative;
-  display: grid;
-  place-items: center;
-  border-bottom: 1px solid var(--fx-line-soft);
-}
-
-.ui-upset__cell i {
-  position: relative;
-  z-index: 1;
-  width: 9px;
-  height: 9px;
-  box-sizing: border-box;
-  border: 1px solid var(--fx-line);
-  border-radius: 50%;
-  background: var(--fx-surface);
-}
-
-.ui-upset__cell.is-on i {
-  border: none;
-  background: var(--fx-mark);
-}
-
-.ui-upset__cell.has-line-up::before,
-.ui-upset__cell.has-line-down::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  width: 1px;
-  background: var(--fx-ink-3);
-}
-
-.ui-upset__cell.has-line-up::before {
-  top: -1px;
-  height: calc(50% + 1px);
-}
-
-.ui-upset__cell.has-line-down::after {
-  bottom: -1px;
-  height: calc(50% + 1px);
 }
 
 /* Features-per-person histogram */
@@ -309,49 +116,6 @@
     border-left: none;
     border-top: 1px solid var(--fx-line-soft);
   }
-}
-
-.ui-reach__name .fx-dot,
-.ui-upset__label .fx-dot {
-  flex-shrink: 0;
-}
-
-/* Breadth bands (1 / 2–3 / 4–6 / 7+) above the histogram */
-.ui-breadth {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 0 0 12px;
-  border: 1px solid var(--fx-line-soft);
-}
-
-.ui-breadth > div {
-  padding: 6px 8px;
-  border-left: 1px solid var(--fx-line-soft);
-}
-
-.ui-breadth > div:first-child {
-  border-left: none;
-}
-
-.ui-breadth dt {
-  font-size: 11px;
-  color: var(--fx-ink-2);
-  white-space: nowrap;
-}
-
-.ui-breadth dd {
-  margin: 2px 0 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--fx-ink);
-  font-variant-numeric: tabular-nums;
-}
-
-.ui-breadth dd small {
-  margin-left: 5px;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--fx-ink-3);
 }
 
 /* Full-width blocks inside the Who uses what grid */
@@ -563,20 +327,6 @@
   background: linear-gradient(90deg, rgba(78, 121, 167, 0.06), rgb(78, 121, 167));
 }
 
-@media (max-width: 700px) {
-  .ui-breadth {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .ui-breadth > div:nth-child(3) {
-    border-left: none;
-  }
-
-  .ui-breadth > div:nth-child(n + 3) {
-    border-top: 1px solid var(--fx-line-soft);
-  }
-}
-
 .ui-also {
   width: auto;
 }
@@ -690,4 +440,50 @@
   background: var(--fx-fill-soft);
   color: var(--fx-ink-3);
   font-style: italic;
+}
+
+/* Diagonal of "Features used together": all of that feature's users, 100% with the count */
+.ui-also__cell.is-self {
+  line-height: 1.05;
+}
+
+.ui-also__cell.is-self small {
+  display: block;
+  font-size: 9.5px;
+  font-style: normal;
+  color: var(--fx-ink-3);
+}
+
+.ui-also__legend-self {
+  margin-left: 12px;
+}
+
+.ui-also__legend-self b {
+  font-weight: 600;
+  color: var(--fx-ink-2);
+}
+
+/* Exact combinations: a collapsed list, not a chart */
+.ui-who__details {
+  border-top: 1px solid var(--fx-line-soft);
+}
+
+.ui-who__details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fx-ink);
+}
+
+.ui-who__details summary:hover {
+  color: var(--fx-link);
+}
+
+.ui-who__details .ui-who__note {
+  display: block;
+  margin: 6px 0 8px;
+}
+
+.ui-combos td:first-child {
+  white-space: normal;
 }

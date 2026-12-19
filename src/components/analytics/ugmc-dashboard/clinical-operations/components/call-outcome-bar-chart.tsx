@@ -7,7 +7,8 @@ import DashboardCard from "@/components/analytics/ugmc-dashboard/shared/dashboar
 import dynamic from "next/dynamic";
 import { RiExpandDiagonalLine } from "react-icons/ri";
 import { GrContract } from "react-icons/gr";
-import InfoTooltip from "@/components/analytics/info-tooltip";
+import ChartCardHeader, { ChartBadge } from "@/components/analytics/ui/ChartCardHeader";
+import { chartOptions as themed, SERIES } from "@/components/analytics/ui/analytics-theme";
 import FullscreenOverlay from "@/components/analytics/fullscreen-overlay";
 import { formatDurationSeconds } from "@/lib/analytics/distribution-metrics";
 import {
@@ -167,10 +168,6 @@ const CallOutcomeBarChart: React.FC<CallOutcomeBarChartProps> = ({
     emptyLabel,
 }) => {
     const [isFullscreen, setIsFullscreen] = useState(false);
-    const [isHovered, setIsHovered] = useState(false);
-    const [isVisible, setIsVisible] = useState(false);
-    const [animatedPositive, setAnimatedPositive] = useState(0);
-    const [animatedNegative, setAnimatedNegative] = useState(0);
 
     const isOutbound = direction === "outbound";
     const positiveLabel = "Answered";
@@ -190,119 +187,35 @@ const CallOutcomeBarChart: React.FC<CallOutcomeBarChartProps> = ({
         (positiveTotal > 0 || negativeTotal > 0 || chart.series.some((s) => s.data.some((v) => v > 0)));
 
     useEffect(() => {
-        setIsVisible(true);
-    }, []);
-
-    useEffect(() => {
-        if (!isVisible) return;
-        const targetPositive = showStats ? positiveTotal : 0;
-        const targetNegative = showStats ? negativeTotal : 0;
-        const animDuration = 1200;
-        const startTime = Date.now();
-
-        const animate = () => {
-            const elapsed = Date.now() - startTime;
-            const progress = Math.min(elapsed / animDuration, 1);
-            const eased = 1 - Math.pow(1 - progress, 3);
-            setAnimatedPositive(Math.round(targetPositive * eased));
-            setAnimatedNegative(Math.round(targetNegative * eased));
-            if (progress < 1) {
-                requestAnimationFrame(animate);
-            } else {
-                setAnimatedPositive(targetPositive);
-                setAnimatedNegative(targetNegative);
-            }
-        };
-        requestAnimationFrame(animate);
-    }, [isVisible, positiveTotal, negativeTotal, showStats]);
-
-    useEffect(() => {
         document.body.style.overflow = isFullscreen ? "hidden" : "unset";
         return () => {
             document.body.style.overflow = "unset";
         };
     }, [isFullscreen]);
 
+    // Answered first (blue), the negative outcome second (orange); one series is volume in blue.
+    const colors = useMemo(() => (chart.series.length > 1 ? [SERIES[0], SERIES[1]] : [SERIES[0]]), [chart]);
+
     const chartOptions: ApexCharts.ApexOptions = useMemo(
-        () => ({
-            chart: {
-                type: "bar",
-                toolbar: { show: false },
-                zoom: { enabled: false },
-                animations: {
-                    enabled: true,
-                    speed: 500,
-                    animateGradually: { enabled: true, delay: 250 },
-                    dynamicAnimation: { enabled: true, speed: 500 },
-                },
-            },
-            colors:
-                chart.hasOutcomes || !isOutbound
-                    ? ["var(--accent-green)", "var(--accent-red)"]
-                    : ["var(--accent-primary)"],
-            plotOptions: {
-                bar: {
-                    horizontal: false,
-                    columnWidth: "40px",
-                    borderRadius: 4,
-                    borderRadiusApplication: "end",
-                },
-            },
-            dataLabels: { enabled: false },
-            stroke: { show: true, width: 3, colors: ["transparent"] },
+        () => themed({
+            chart: { type: "bar" },
+            colors,
+            plotOptions: { bar: { horizontal: false, columnWidth: chart.series.length > 1 ? "56%" : "40%" } },
+            stroke: { show: true, width: 2, colors: ["transparent"] },
             xaxis: {
                 categories: chart.categories,
-                axisBorder: { show: false },
-                axisTicks: { show: false },
-                labels: {
-                    rotate: 0,
-                    trim: true,
-                    style: {
-                        colors: "var(--text-secondary)",
-                        fontSize: "10px",
-                        fontWeight: 500,
-                        fontFamily: "system-ui, -apple-system, sans-serif",
-                    },
-                },
+                labels: { rotate: 0, trim: true },
             },
-            yaxis: {
-                min: 0,
-                max: chart.chartYMax,
-                tickAmount: 4,
-                labels: {
-                    style: {
-                        colors: "var(--text-secondary)",
-                        fontSize: "10px",
-                        fontWeight: 500,
-                    },
-                },
-            },
-            grid: {
-                borderColor: "var(--bg-tertiary)",
-                strokeDashArray: 4,
-                xaxis: { lines: { show: false } },
-                yaxis: { lines: { show: true } },
-            },
-            legend: {
-                show: chart.series.length > 1 || chart.series[0]?.name !== "Calls placed",
-                position: "bottom",
-                horizontalAlign: "center",
-                fontFamily: "system-ui, -apple-system, sans-serif",
-                fontSize: "11px",
-                fontWeight: 500,
-                labels: { colors: "var(--text-secondary)" },
-            },
+            yaxis: { min: 0, max: chart.chartYMax, tickAmount: 4 },
+            legend: { show: chart.series.length > 1 },
             tooltip: {
-                theme: "light",
-                fillSeriesColor: false,
-                style: { fontSize: "12px", fontFamily: "system-ui, -apple-system, sans-serif" },
-                x: {
-                    formatter: (_val, opts) => chart.fullNames[opts?.dataPointIndex ?? 0] ?? _val,
-                },
+                shared: true,
+                intersect: false,
+                x: { formatter: (_val, opts) => chart.fullNames[opts?.dataPointIndex ?? 0] ?? String(_val) },
                 y: { formatter: (val) => `${val} calls` },
             },
         }),
-        [chart, isOutbound]
+        [chart, colors]
     );
 
     const defaultEmpty =
@@ -332,43 +245,32 @@ const CallOutcomeBarChart: React.FC<CallOutcomeBarChartProps> = ({
 
     const panel = (chartHeightClass: string) => (
         <div className="flex h-full min-h-0 flex-col gap-4">
-            <div className="flex items-start justify-between">
-                <Text variant="body-md-semibold" color="text-primary">
-                    {title}
-                </Text>
-                <div className="flex items-center gap-2">
-                    {showLiveBadge ? (
-                        <div className="flex items-center gap-1.5 rounded-[6px] bg-accent-primary/10 px-2 py-1">
-                            <span className="h-2 w-2 animate-pulse rounded-full bg-accent-primary" />
-                            <Text variant="body-sm" color="none" className="text-accent-primary">
-                                Live
-                            </Text>
-                        </div>
-                    ) : null}
-                    <div
-                        className="flex size-[30px] cursor-pointer items-center justify-center rounded-[10px] bg-secondary transition-colors hover:bg-tertiary"
-                        onClick={() => setIsFullscreen(!isFullscreen)}
-                    >
-                        {isFullscreen ? (
-                            <GrContract className="size-4 text-text-primary" />
-                        ) : (
-                            <RiExpandDiagonalLine className="size-4 text-text-primary" />
-                        )}
-                    </div>
-                    <InfoTooltip text={infoText} show={isHovered} />
-                </div>
-            </div>
+            <ChartCardHeader
+                title={title}
+                infoText={infoText}
+                actions={
+                    <>
+                        {showLiveBadge ? <ChartBadge tone="good">Live</ChartBadge> : null}
+                        <button
+                            type="button"
+                            aria-label={isFullscreen ? "Exit full screen" : "Full screen"}
+                            className="flex size-[28px] items-center justify-center rounded-[8px] text-text-secondary transition-colors hover:bg-secondary hover:text-text-primary"
+                            onClick={() => setIsFullscreen(!isFullscreen)}
+                        >
+                            {isFullscreen ? <GrContract className="size-[14px]" /> : <RiExpandDiagonalLine className="size-[14px]" />}
+                        </button>
+                    </>
+                }
+            />
 
             {isOutbound ? (
                 <div className="flex min-h-[58px] flex-wrap gap-3">
                     {hasAnswered && typicalSeconds != null ? (
-                        <div className="rounded-[10px] bg-secondary px-[15px] py-[8px]">
-                            <Text variant="body-sm" color="text-secondary">
-                                Avg answered call duration
-                            </Text>
-                            <Text variant="heading-sm" color="text-primary">
+                        <div className="rounded-[10px] bg-secondary px-3 py-2">
+                            <div className="text-[12px] text-text-secondary">Avg answered call duration</div>
+                            <div className="text-[16px] font-bold tabular-nums text-text-primary">
                                 {formatDurationSeconds(typicalSeconds)}
-                            </Text>
+                            </div>
                         </div>
                     ) : null}
                     {headerExtra}
@@ -378,26 +280,20 @@ const CallOutcomeBarChart: React.FC<CallOutcomeBarChartProps> = ({
             )}
 
             <div className="flex flex-wrap gap-3">
-                <div className="flex min-w-[160px] flex-1 items-center justify-between rounded-[10px] bg-accent-green/10 px-[15px] py-[8px]">
-                    <div className="flex flex-col">
-                        <Text variant="body-sm" className="text-accent-green">
-                            {positiveLabel}
-                        </Text>
+                {[
+                    { label: positiveLabel, value: positiveTotal, color: colors[0] },
+                    { label: negativeLabel, value: negativeTotal, color: SERIES[1] },
+                ].map((stat) => (
+                    <div key={stat.label} className="flex min-w-[140px] flex-1 flex-col rounded-[10px] bg-secondary px-3 py-2">
+                        <span className="flex items-center gap-1.5 text-[12px] text-text-secondary">
+                            <i className="size-2 rounded-full" style={{ background: stat.color }} aria-hidden />
+                            {stat.label}
+                        </span>
                         <span className="text-[20px] font-bold tabular-nums text-text-primary">
-                            {showStats ? animatedPositive.toLocaleString() : "—"}
+                            {showStats ? stat.value.toLocaleString() : "—"}
                         </span>
                     </div>
-                </div>
-                <div className="flex min-w-[160px] flex-1 items-center justify-between rounded-[10px] bg-secondary px-[15px] py-[8px]">
-                    <div className="flex flex-col">
-                        <Text variant="body-sm" color="text-primary">
-                            {negativeLabel}
-                        </Text>
-                        <span className="text-[20px] font-bold tabular-nums text-text-primary">
-                            {showStats ? animatedNegative.toLocaleString() : "—"}
-                        </span>
-                    </div>
-                </div>
+                ))}
             </div>
 
             {chartBody(chartHeightClass)}
@@ -408,9 +304,7 @@ const CallOutcomeBarChart: React.FC<CallOutcomeBarChartProps> = ({
         <>
             <DashboardCard
                 className="flex h-full min-h-0 min-w-[320px] flex-1 flex-col"
-                padding="lg"
-                onMouseEnter={() => setIsHovered(true)}
-                onMouseLeave={() => setIsHovered(false)}
+                padding="md"
             >
                 {panel("flex-1")}
             </DashboardCard>
@@ -422,9 +316,7 @@ const CallOutcomeBarChart: React.FC<CallOutcomeBarChartProps> = ({
                 >
                     <DashboardCard
                         className="flex w-[80vw]! flex-col"
-                        padding="lg"
-                        onMouseEnter={() => setIsHovered(true)}
-                        onMouseLeave={() => setIsHovered(false)}
+                        padding="md"
                     >
                         {panel("h-[600px]")}
                     </DashboardCard>

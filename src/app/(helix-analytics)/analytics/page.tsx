@@ -38,17 +38,14 @@ export default function UsageSummaryPage() {
         <>
             <div className="usage-kpi-grid">
                 <KpiCard
-                    icon={<FaUsers className="w-5 h-5 text-accent-primary" />}
-                    iconBgColor="bg-[rgba(36,132,199,0.1)]"
+                    icon={<FaUsers />}
                     label="Active Users"
                     value={loading ? '—' : fmt(activeUsers)}
                     change={{ value: `${activityRate.toFixed(1)}%`, label: "Activity Rate", trend: activityRate >= 50 ? "up" : "down" }}
                     infoText="Number of staff members currently active on the platform out of total registered staff."
-                    animationDelay={0}
                 />
                 <KpiCard
-                    icon={<FaEnvelope className="w-5 h-5 text-accent-green" />}
-                    iconBgColor="bg-[rgba(0,200,179,0.1)]"
+                    icon={<FaEnvelope />}
                     label="Daily users"
                     value={loading ? '—' : dailyUsersAvg == null ? '—' : fmt(Math.round(dailyUsersAvg))}
                     change={
@@ -61,29 +58,25 @@ export default function UsageSummaryPage() {
                             : undefined
                     }
                     infoText="Average number of users that log into the app at least once per day. Trend shows average time spent in the app per user-day."
-                    animationDelay={1}
                 />
                 <KpiCard
-                    icon={<FaArrowTrendUp className="w-5 h-5 text-accent-red" />}
-                    iconBgColor="bg-[rgba(255,95,87,0.1)]"
+                    icon={<FaArrowTrendUp />}
                     label="Escalation Rate"
                     value={loading ? '—' : `${escalationRate.toFixed(1)}%`}
                     change={{ value: fmt(escalatedCount), label: "Escalated", trend: escalationRate > 15 ? "up" : "down" }}
+                    goodWhen="down"
                     infoText="Percentage of critical messages that triggered escalation notifications out of total messages."
-                    animationDelay={2}
                 />
                 <KpiCard
-                    icon={<FaShieldHalved className="w-5 h-5 text-accent-violet" />}
-                    iconBgColor="bg-[rgba(105,116,247,0.1)]"
+                    icon={<FaShieldHalved />}
                     label="Role Coverage"
                     value={loading ? '—' : `${roleFillRate.toFixed(1)}%`}
                     change={{ value: `${filledRoles}/${totalRoles}`, label: "Roles Filled", trend: roleFillRate >= 70 ? "up" : "down" }}
                     infoText="Percentage of defined roles that are currently filled with assigned staff members."
-                    animationDelay={3}
                 />
             </div>
 
-            <div className="usage-main-grid" style={{ marginTop: 24 }}>
+            <div className="usage-main-grid" style={{ marginTop: 16 }}>
                 <div className="usage-main-grid__main">
                     <div className="usage-main-grid__chart animate-slide-in-up stagger-2">
                         <RevenueChart

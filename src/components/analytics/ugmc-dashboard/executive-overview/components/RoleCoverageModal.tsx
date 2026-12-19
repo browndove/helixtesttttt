@@ -92,7 +92,7 @@ export default function RoleCoverageModal({ isOpen, onClose, departments }: Role
     return (
         <FullscreenOverlay onClose={onClose}>
             <div
-                className="bg-primary rounded-[18px] shadow-xl w-[95vw] h-[90vh] flex flex-col"
+                className="bg-primary rounded-[14px] shadow-xl w-[95vw] h-[90vh] flex flex-col"
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* Header */}

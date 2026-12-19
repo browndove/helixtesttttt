@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import KPICard from "@/components/analytics/ugmc-dashboard/billing-finance/components/kpi-card";
+import AnalyticsKpiCard from "@/components/analytics/ui/AnalyticsKpiCard";
 import {
     buildMinutesSpreadForKpi,
     formatMinutes,
@@ -12,6 +12,31 @@ import {
     resolveReadMinutes,
     type MinutesDistribution,
 } from "@/lib/analytics/distribution-metrics";
+
+type SpreadStat = { label: string; value: string };
+
+/** Q1 / Median / Q3 (or Critical / Escalated / Rate) under the value, in one quiet row. */
+function SpreadRow({ stats }: { stats: SpreadStat[] }) {
+    return (
+        <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
+            {stats.map((s) => (
+                <div key={s.label} className="min-w-0">
+                    <span className="block text-[10.5px] font-medium text-text-secondary">{s.label}</span>
+                    <span className="block truncate text-[12.5px] font-semibold tabular-nums text-text-primary" title={s.value}>
+                        {s.value}
+                    </span>
+                </div>
+            ))}
+        </div>
+    );
+}
+
+/** Min / max (overflow) go in the info tooltip as "label: value" lines, unless already there. */
+function tooltipText(infoText: string | undefined, overflow: SpreadStat[] | undefined): string | undefined {
+    const extra = (overflow ?? []).map((s) => `${s.label}: ${s.value}`).filter((line) => !infoText?.includes(line));
+    const text = [infoText, ...extra].filter(Boolean).join("\n");
+    return text || undefined;
+}
 
 /** Critical messages are expected to be near-fully covered, so the bar sits high. */
 const CRITICAL_COVERAGE_TARGET = 90;
@@ -160,14 +185,21 @@ const KPIGrid = ({ data }: { data?: Record<string, unknown> }) => {
                 {kpiData.map((kpi, index) => (
                     <div
                         key={kpi.title}
-                        className="min-w-0 w-full h-full min-h-0 [&>*]:min-w-0 [&>*]:w-full animate-slide-in-up"
+                        className="h-full min-w-0 animate-slide-in-up"
                         style={{
                             animationDelay: `${index * 100}ms`,
                             opacity: 0,
                             animationFillMode: "forwards",
                         }}
                     >
-                        <KPICard {...kpi} />
+                        <AnalyticsKpiCard
+                            label={kpi.title}
+                            value={kpi.value}
+                            subtitle={kpi.subtitle}
+                            infoText={tooltipText(kpi.infoText, "spreadStatsOverflow" in kpi ? kpi.spreadStatsOverflow : undefined)}
+                            trend={{ value: kpi.trend.value, direction: kpi.trend.type, good: kpi.trend.isPositive }}
+                            footer={kpi.spreadStats?.length ? <SpreadRow stats={kpi.spreadStats} /> : undefined}
+                        />
                     </div>
                 ))}
             </div>
