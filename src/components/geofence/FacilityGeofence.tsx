@@ -27,6 +27,7 @@ import {
     polygonPerimeterM,
     saveDraftZones,
     updateClockZone,
+    setMainSiteZone,
     zonesToGeoJson,
     type GeofenceZone,
     type MapTilerFeatureLike,
@@ -858,6 +859,37 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
         }, 700);
     };
 
+    const [markingMainId, setMarkingMainId] = useState('');
+    const mainSite = zones.find(z => z.isMainSite);
+
+    /** Marks one zone as the main site; the server unmarks the previous one, so mirror that here. */
+    const makeMainSite = async (id: string) => {
+        const zone = zones.find(z => z.id === id);
+        if (!zone || markingMainId) return;
+        const name = zone.name.trim() || 'This zone';
+        if (!onServer) {
+            setZones(prev => prev.map(z => ({ ...z, isMainSite: z.id === id })));
+            notify(`${name} is now the main site`, 'success');
+            return;
+        }
+        setMarkingMainId(id);
+        try {
+            const saved = await setMainSiteZone(zone);
+            if (!saved.isMainSite) {
+                notify(`${name} wasn’t saved as the main site. Refresh and try again.`, 'error');
+                return;
+            }
+            setZones(prev => prev.map(z => (z.id === id
+                ? { ...z, isMainSite: true, warnings: saved.warnings, updatedAt: saved.updatedAt }
+                : { ...z, isMainSite: false })));
+            notify(`${name} is now the main site`, 'success');
+        } catch (err) {
+            notify(err instanceof Error ? err.message : 'Could not set the main site.', 'error');
+        } finally {
+            setMarkingMainId('');
+        }
+    };
+
     const deleteZone = async (id: string) => {
         if (onServer) {
             try {
@@ -1026,7 +1058,10 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
                                                     <button type="button" className="geo-zone__row" onClick={() => (mode === 'idle' ? selectZone(zone.id) : undefined)} disabled={mode !== 'idle' && !isSel}>
                                                         <span className="geo-zone__icon"><Icon name="local_hospital" size={16} /></span>
                                                         <span className="geo-zone__text">
-                                                            <span className="geo-zone__name">{zone.name || 'Untitled zone'}</span>
+                                                            <span className="geo-zone__name">
+                                                                <span className="geo-zone__label">{zone.name || 'Untitled zone'}</span>
+                                                                {zone.isMainSite ? <span className="geo-main-badge"><Icon name="flag" size={12} /> Main site</span> : null}
+                                                            </span>
                                                             <span className="geo-zone__meta">{formatArea(polygonAreaM2(pts))} · {pts.length} points</span>
                                                         </span>
                                                         <Icon name={isSel ? 'expand_less' : 'expand_more'} size={18} />
@@ -1042,6 +1077,25 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
                                                                 <div><span>Perimeter</span><strong>{formatDistance(polygonPerimeterM(pts))}</strong></div>
                                                                 <div><span>Points</span><strong>{pts.length}</strong></div>
                                                             </div>
+                                                            {mode !== 'editing' ? (
+                                                                zone.isMainSite ? (
+                                                                    <div className="geo-mainsite is-on">
+                                                                        <Icon name="flag" size={18} />
+                                                                        <span className="geo-mainsite__text"><strong>Main site</strong> This is your facility’s main site.</span>
+                                                                    </div>
+                                                                ) : zone.kind === 'exclude' ? null : (
+                                                                    <div className="geo-mainsite">
+                                                                        <Icon name="flag" size={18} />
+                                                                        <span className="geo-mainsite__text">
+                                                                            <strong>Main site</strong>
+                                                                            {mainSite ? `Currently ${mainSite.name.trim() || 'another zone'}. Marking this zone replaces it.` : 'No zone is the main site yet.'}
+                                                                        </span>
+                                                                        <button type="button" className="geo-btn" onClick={() => void makeMainSite(zone.id)} disabled={!!markingMainId} aria-busy={markingMainId === zone.id}>
+                                                                            {markingMainId === zone.id ? 'Saving…' : 'Make main site'}
+                                                                        </button>
+                                                                    </div>
+                                                                )
+                                                            ) : null}
                                                             {mode === 'editing' ? (
                                                                 <div className="geo-row">
                                                                     <button type="button" className="geo-btn" onClick={cancelWork}>Cancel</button>
@@ -1080,7 +1134,7 @@ export default function FacilityGeofence({ embedded = false }: { embedded?: bool
                             <div className="geo-draft">
                                 <Icon name={onServer ? 'cloud_done' : 'cloud_off'} size={16} />
                                 <span>{onServer
-                                    ? 'Saved for this facility. Clock-in uses these zones when location checking is on.'
+                                    ? 'Saved for this facility. Staff can only clock in inside these zones.'
                                     : 'Draft — saved in this browser only. Geofences go live once the server supports them.'}</span>
                                 <button type="button" className="geo-link" onClick={exportGeoJson} disabled={!zones.length}>Export GeoJSON</button>
                             </div>

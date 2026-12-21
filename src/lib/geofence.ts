@@ -21,6 +21,8 @@ export type GeofenceZone = {
     /** Set while the zone is still the circle it was saved as; `points` is then an outline for the map. */
     circle?: ZoneCircle | null;
     warnings?: string[];
+    /** The facility's main site. Only one zone is ever marked; the server unmarks the previous one. */
+    isMainSite?: boolean;
 };
 
 export type ZoneKind = 'include' | 'exclude';
@@ -325,6 +327,7 @@ type ApiZone = {
     circle?: ZoneCircle | null;
     points?: ApiPoint[] | null;
     warnings?: string[] | null;
+    is_main_site?: boolean;
     created_at?: string;
     updated_at?: string;
 };
@@ -366,10 +369,14 @@ function fromApiZone(z: ApiZone): GeofenceZone | null {
         enabled: z.enabled !== false,
         circle,
         warnings: Array.isArray(z.warnings) ? z.warnings.filter(w => typeof w === 'string') : [],
+        isMainSite: z.is_main_site === true,
     };
 }
 
-/** Whole-zone body for POST/PUT. A circle stays a circle unless its shape was redrawn. */
+/**
+ * Whole-zone body for POST/PUT. A circle stays a circle unless its shape was redrawn.
+ * `is_main_site` is left out (the server keeps it) except when setMainSiteZone marks a zone.
+ */
 function toApiBody(zone: GeofenceZone): Record<string, unknown> {
     const body: Record<string, unknown> = { name: zone.name.trim(), kind: zone.kind || 'include' };
     if (zone.circle) {
@@ -400,7 +407,7 @@ async function zoneRequest(path: string, method: string, body?: unknown): Promis
         }
         const rec = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
         const msg = [rec.message, rec.error, rec.detail].find(v => typeof v === 'string' && v.trim()) as string | undefined;
-        const fallback = res.status === 403 ? 'You need schedule access to change clock-in zones.' : `Request failed (${res.status})`;
+        const fallback = res.status === 403 ? 'Only facility admins can change clock-in zones.' : `Request failed (${res.status})`;
         throw new ZoneApiError(msg || fallback, res.status, typeof rec.error_code === 'string' ? rec.error_code : '');
     }
     return data;
@@ -436,6 +443,18 @@ export async function createClockZone(zone: GeofenceZone): Promise<GeofenceZone>
 
 export async function updateClockZone(zone: GeofenceZone): Promise<GeofenceZone> {
     return zoneFrom(await zoneRequest(`/${encodeURIComponent(zone.id)}`, 'PUT', toApiBody(zone)));
+}
+
+/** Marks this zone as the main site; the server unmarks the previous one. Facility admins only. */
+export async function setMainSiteZone(zone: GeofenceZone): Promise<GeofenceZone> {
+    try {
+        return zoneFrom(await zoneRequest(`/${encodeURIComponent(zone.id)}`, 'PUT', { ...toApiBody(zone), is_main_site: true }));
+    } catch (err) {
+        if (err instanceof ZoneApiError && err.status === 403) {
+            throw new ZoneApiError('Only facility admins can set the main site.', 403, err.code);
+        }
+        throw err;
+    }
 }
 
 export async function deleteClockZone(id: string): Promise<void> {

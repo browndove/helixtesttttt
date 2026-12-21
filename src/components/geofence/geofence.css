@@ -856,3 +856,36 @@
 /* Embedded in Scheduling: fill the tab body instead of the viewport. */
 .geo-embed { flex: 1; min-height: 0; display: flex; }
 .geo-embed .geo-main { height: auto; min-height: 520px; padding: 0; background: none; }
+
+/* Main site: badge on the zone row, and the mark/marked panel in the open zone */
+.geo-zone__name { display: flex; align-items: center; gap: 6px; }
+.geo-zone__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.geo-main-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px 1px 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #1f6b46;
+  background: #e3f4ea;
+}
+
+.geo-mainsite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(27, 42, 68, 0.04);
+  color: #8a95a8;
+}
+
+.geo-mainsite__text { flex: 1 1 0; min-width: 0; display: grid; gap: 1px; font-size: 11.5px; line-height: 1.35; color: var(--text-muted); }
+.geo-mainsite strong { font-size: 12.5px; font-weight: 700; color: var(--text-primary); }
+.geo-mainsite .geo-btn { flex: 1 0 100%; justify-content: center; }
+.geo-mainsite.is-on { color: #1f6b46; background: #e3f4ea; }
+.geo-mainsite.is-on .geo-mainsite__text { color: #2f6b4c; }
