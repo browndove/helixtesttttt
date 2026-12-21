@@ -57,7 +57,8 @@ export async function schedFetch<T>(
         const msg = [rec.message, rec.detail, rec.error].find(v => typeof v === 'string' && v.trim()) as string | undefined;
         const code = [rec.code, rec.error_code, rec.error].find(v => typeof v === 'string' && /^[a-z_]+$/.test(v)) as string | undefined;
         throw new RosterApiError(
-            res.status === 403 ? 'You need schedule access to change this.' : msg || `Request failed (${res.status})`,
+            // Clock-in rules, locations and the other settings here are facility-admin only.
+            res.status === 403 ? 'Only facility admins can change this.' : msg || `Request failed (${res.status})`,
             res.status,
             code || '',
         );
@@ -160,9 +161,8 @@ export function renameSummary(raw: unknown): string {
 export type ClockMode = 'confirm' | 'automatic';
 export type ClockSettings = {
     time_zone: string;
+    /** confirm: staff confirm inside a zone; automatic: clocked in on arrival. Always inside a zone. */
     mode: ClockMode;
-    /** Clock-in only counts inside an enabled zone. */
-    boundary_enabled: boolean;
     early_arrival_minutes: number;
     short_tolerance_minutes: number;
     auto_close_minutes: number;
@@ -174,7 +174,6 @@ export type ClockSettings = {
 export const CLOCK_DEFAULTS: ClockSettings = {
     time_zone: 'Africa/Accra',
     mode: 'confirm',
-    boundary_enabled: false,
     early_arrival_minutes: 30,
     short_tolerance_minutes: 10,
     auto_close_minutes: 120,
@@ -190,7 +189,6 @@ export function normalizeClockSettings(raw: unknown): ClockSettings & { enabledI
     return {
         time_zone: str(r.time_zone) || CLOCK_DEFAULTS.time_zone,
         mode: r.mode === 'automatic' ? 'automatic' : 'confirm',
-        boundary_enabled: r.boundary_enabled === true,
         early_arrival_minutes: n('early_arrival_minutes'),
         short_tolerance_minutes: n('short_tolerance_minutes'),
         auto_close_minutes: n('auto_close_minutes'),

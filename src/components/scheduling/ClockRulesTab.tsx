@@ -10,7 +10,7 @@ import {
     schedFetch,
     type ClockSettings,
 } from '@/lib/roster-api';
-import { Callout, Card, Empty, Icon, Loading, NumberInput, Row, SaveBar, Segmented, Switch, type Notify } from './roster-ui';
+import { Callout, Card, Empty, Icon, Loading, NumberInput, Row, SaveBar, Segmented, type Notify } from './roster-ui';
 
 /**
  * Facility clock-in rules (GET/PUT /scheduling/clock-settings, partial update): time zone,
@@ -20,7 +20,6 @@ import { Callout, Card, Empty, Icon, Loading, NumberInput, Row, SaveBar, Segment
 const pick = (s: ClockSettings): ClockSettings => ({
     time_zone: s.time_zone,
     mode: s.mode,
-    boundary_enabled: s.boundary_enabled,
     early_arrival_minutes: s.early_arrival_minutes,
     short_tolerance_minutes: s.short_tolerance_minutes,
     auto_close_minutes: s.auto_close_minutes,
@@ -73,11 +72,12 @@ export default function ClockRulesTab({ onNotify, onOpenLocations }: { onNotify:
 
     const set = (patch: Partial<ClockSettings>) => setDraft(d => (d ? { ...d, ...patch } : d));
     const dirty = !sameJson(saved, draft);
-    const needsZone = (draft.boundary_enabled || draft.mode === 'automatic') && zones === 0;
+    // Clock-in always happens inside a clock-in location, in both modes.
+    const needsZone = zones === 0;
 
     const save = async () => {
         if (needsZone) {
-            onNotify('Add a clock-in location first: requiring a location and automatic clock-in both need one.', 'error');
+            onNotify('Add a clock-in location first. Staff can only clock in inside one.', 'error');
             return;
         }
         setSaving(true);
@@ -98,7 +98,7 @@ export default function ClockRulesTab({ onNotify, onOpenLocations }: { onNotify:
 
     return (
         <div className="ro-page ro-stack">
-            <Card title="Clock-in" icon="login" sub="How staff clock in and out at this facility." flush>
+            <Card title="Clock-in" icon="login" sub="How staff clock in and out at this facility. Clock-in only counts inside a clock-in location." flush>
                 <Row label="Time zone" help="Shift times and attendance are read in this time zone.">
                     <div style={{ width: 260 }}>
                         <CustomSelect value={draft.time_zone} onChange={v => set({ time_zone: v })} options={zoneOptions} searchPlaceholder="Search time zones" dropdownMinWidth={300} maxH={320} />
@@ -108,7 +108,7 @@ export default function ClockRulesTab({ onNotify, onOpenLocations }: { onNotify:
                     label="How clock-in works"
                     help={draft.mode === 'automatic'
                         ? 'Staff are clocked in automatically when they arrive at a clock-in location.'
-                        : 'Staff tap to clock in and confirm it in the app.'}
+                        : 'Staff tap to clock in and confirm it in the app while inside a clock-in location.'}
                 >
                     <Segmented
                         label="How clock-in works"
@@ -116,9 +116,6 @@ export default function ClockRulesTab({ onNotify, onOpenLocations }: { onNotify:
                         onChange={v => set({ mode: v })}
                         options={[{ value: 'confirm', label: 'Staff confirm' }, { value: 'automatic', label: 'Automatic' }]}
                     />
-                </Row>
-                <Row label="Must be at a clock-in location" help="Clock-in only counts inside one of the facility’s clock-in locations.">
-                    <Switch label="Must be at a clock-in location" checked={draft.boundary_enabled} onChange={v => set({ boundary_enabled: v })} />
                 </Row>
                 {needsZone && (
                     <div style={{ padding: '0 22px 14px' }}>
