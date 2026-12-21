@@ -13,6 +13,7 @@ const navSections = [
             { icon: 'badge', label: 'Roles', href: '/roles' },
             { icon: 'notifications_active', label: 'Escalation Config', href: '/escalation', clinical: true },
             { icon: 'groups', label: 'Staff Management', href: '/staff' },
+            { icon: 'folder_open', label: 'Resources', href: '/resources' },
             { icon: 'event_note', label: 'Scheduling', href: '/scheduling', scheduling: true },
             { icon: 'personal_injury', label: 'Patients', href: '/patients', clinical: true },
             { icon: 'folder_shared', label: 'Patient List Folders', href: '/patient-list', clinical: true },
