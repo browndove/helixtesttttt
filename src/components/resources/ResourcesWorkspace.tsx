@@ -49,8 +49,8 @@ import './resources.css';
 
 /**
  * Resources: a facility's documents, under two fixed categories (Forms and Policies) with
- * sub-folders to any depth. There is no backend yet; all data goes through
- * `@/lib/resources-store`, which keeps it in this browser for now.
+ * sub-folders to any depth. Data goes through `@/lib/resources-store` (the Resources API); the
+ * facility comes from the session.
  */
 
 type Toast = { message: string; variant: 'success' | 'error' | 'info'; details?: string[] };
@@ -211,7 +211,7 @@ export default function ResourcesWorkspace({ fontClass = '' }: { fontClass?: str
             try {
                 fid = await resolveClientFacilityId();
             } catch {
-                /* fall through to the shared local space */
+                /* the proxy resolves the facility from the session anyway */
             }
             if (!alive) return;
             const id = fid || 'default';

@@ -1,21 +1,18 @@
 /**
- * Resources store: a LOCAL STAND-IN until the backend exists.
+ * Resources store: the facility's Forms and Policies library, through `/api/proxy/resources/*`
+ * (→ `/api/v1/resources/*`). The facility comes from the session, so `facilityId` is only used to
+ * tell callers apart; it is not sent.
  *
- * The Resources page (Forms and Policies documents) has no backend yet, so this module keeps
- * everything in the browser, per facility: folder/file metadata in localStorage and file
- * contents in IndexedDB. Every storage call is guarded and falls back to memory, so the page
- * still works (until reload) in private windows or when storage is full or blocked.
+ *   getTree       → GET    /resources/tree
+ *   listFolder    → GET    /resources/folders/{id}          (null → the two categories from the tree)
+ *   createFolder  → POST   /resources/folders               { parent_id, name }
+ *   renameItem    → PATCH  /resources/items/{id}            { name }
+ *   moveItem      → PATCH  /resources/items/{id}            { parent_id }
+ *   deleteItem    → DELETE /resources/items/{id}
+ *   uploadFiles   → POST   /resources/folders/{id}/files    multipart, field `files`
+ *   getFileBlob   → GET    /resources/files/{id}/content
  *
- * Each function is async and shaped like the REST call that should replace it, e.g.
- *   getTree       → GET    /api/proxy/resources/tree
- *   listFolder    → GET    /api/proxy/resources/folders/{id}
- *   createFolder  → POST   /api/proxy/resources/folders
- *   renameItem    → PATCH  /api/proxy/resources/items/{id}        { name }
- *   moveItem      → PATCH  /api/proxy/resources/items/{id}        { parent_id }
- *   deleteItem    → DELETE /api/proxy/resources/items/{id}
- *   uploadFiles   → POST   /api/proxy/resources/folders/{id}/files (multipart)
- *   getFileBlob   → GET    /api/proxy/resources/files/{id}/content
- * Swap the bodies for fetch calls and keep the signatures; the page only talks to these.
+ * Errors come back as { code, error }; `error` is shown as is.
  */
 
 export type ResourceCategory = 'forms' | 'policies';
@@ -23,7 +20,7 @@ export type ResourceCategory = 'forms' | 'policies';
 export type ResourceActor = {
     name: string;
     email: string;
-    /** Their profile picture, when they have one. Kept on the files they add as `added_by_photo_url`. */
+    /** Their profile picture, when they have one. */
     photo_url?: string;
 };
 
@@ -79,15 +76,21 @@ export type ResourcesErrorCode =
     | 'name_taken'
     | 'invalid_name'
     | 'invalid_move'
+    | 'invalid_request'
     | 'locked'
-    | 'content_unavailable';
+    | 'forbidden'
+    | 'too_large'
+    | 'content_unavailable'
+    | 'request_failed';
 
 export class ResourcesError extends Error {
     code: ResourcesErrorCode;
-    constructor(code: ResourcesErrorCode, message: string) {
+    status: number;
+    constructor(code: ResourcesErrorCode, message: string, status = 0) {
         super(message);
         this.name = 'ResourcesError';
         this.code = code;
+        this.status = status;
     }
 }
 
@@ -99,30 +102,20 @@ export const RESOURCE_CATEGORIES: ReadonlyArray<{ id: ResourceCategory; name: st
     { id: 'policies', name: 'Policies' },
 ];
 
-/* ── Storage (localStorage + IndexedDB, each falling back to memory) ─────────── */
+/* ── Parsing ─────────────────────────────────────────────────────────────────── */
 
-type StoredFolder = Omit<ResourceFolder, 'category' | 'system' | 'type'>;
-type StoredFile = Omit<ResourceFile, 'category' | 'type'>;
-type Meta = { folders: StoredFolder[]; files: StoredFile[] };
-
-const META_PREFIX = 'helix-resources:v1:';
-const DB_NAME = 'helix-resources';
-const BLOB_STORE = 'blobs';
-
-const memoryMeta = new Map<string, Meta>();
-/** Facilities whose last localStorage write failed: memory is newer than what is stored. */
-const unsynced = new Set<string>();
-const memoryBlobs = new Map<string, Blob>();
-
-const isCategoryId = (id: string | null): id is ResourceCategory => id === 'forms' || id === 'policies';
+type Rec = Record<string, unknown>;
+const rec = (v: unknown): Rec | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Rec : null);
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
+const isCategoryId = (id: unknown): id is ResourceCategory => id === 'forms' || id === 'policies';
 
 function actorOf(v: unknown): ResourceActor | null {
-    if (!v || typeof v !== 'object') return null;
-    const r = v as Record<string, unknown>;
+    const r = rec(v);
+    if (!r) return null;
     const name = str(r.name).trim();
     const email = str(r.email).trim();
-    return name || email ? { name, email } : null;
+    const photo = photoOf(r.photo_url);
+    return name || email ? { name, email, ...(photo ? { photo_url: photo } : {}) } : null;
 }
 
 /** A picture address that is safe to load in an <img>: http(s) or a path on this site. */
@@ -131,181 +124,108 @@ function photoOf(v: unknown): string | undefined {
     return /^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//')) ? url : undefined;
 }
 
-/** Keeps only well-formed records whose parents lead back to a category. */
-function sanitize(raw: unknown): Meta {
-    const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-    const rows = (v: unknown) => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') as Record<string, unknown>[] : []);
-
-    const folders: StoredFolder[] = rows(r.folders)
-        .filter(f => str(f.id) && str(f.name) && str(f.parent_id) && !isCategoryId(str(f.id)))
-        .map(f => ({
-            id: str(f.id),
-            name: str(f.name),
-            parent_id: str(f.parent_id),
-            created_at: str(f.created_at),
-            updated_at: str(f.updated_at) || str(f.created_at),
-            created_by: actorOf(f.created_by),
-        }));
-
-    const byId = new Map(folders.map(f => [f.id, f]));
-    const rooted = (id: string | null) => {
-        const seen = new Set<string>();
-        let at = id;
-        while (at && !isCategoryId(at)) {
-            if (seen.has(at)) return false;
-            seen.add(at);
-            at = byId.get(at)?.parent_id ?? null;
-        }
-        return isCategoryId(at);
-    };
-
-    const files: StoredFile[] = rows(r.files)
-        .filter(f => str(f.id) && str(f.name) && rooted(str(f.parent_id)))
-        .map(f => ({
-            id: str(f.id),
-            name: str(f.name),
-            parent_id: str(f.parent_id),
-            size: typeof f.size === 'number' && Number.isFinite(f.size) ? Math.max(0, f.size) : 0,
-            mime_type: str(f.mime_type),
-            created_at: str(f.created_at),
-            updated_at: str(f.updated_at) || str(f.created_at),
-            added_by: actorOf(f.added_by),
-            ...(photoOf(f.added_by_photo_url) ? { added_by_photo_url: photoOf(f.added_by_photo_url) } : {}),
-        }));
-
-    return { folders: folders.filter(f => rooted(f.id)), files };
-}
-
-function readMeta(facilityId: string): Meta {
-    const inMemory = memoryMeta.get(facilityId);
-    if (inMemory && unsynced.has(facilityId)) return inMemory;
-    try {
-        const raw = window.localStorage.getItem(META_PREFIX + facilityId);
-        const meta = sanitize(raw ? JSON.parse(raw) : null);
-        memoryMeta.set(facilityId, meta);
-        return meta;
-    } catch {
-        return inMemory ?? { folders: [], files: [] };
-    }
-}
-
-function writeMeta(facilityId: string, meta: Meta): void {
-    memoryMeta.set(facilityId, meta);
-    try {
-        window.localStorage.setItem(META_PREFIX + facilityId, JSON.stringify({ version: 1, ...meta }));
-        unsynced.delete(facilityId);
-    } catch {
-        unsynced.add(facilityId);
-    }
-}
-
-let dbPromise: Promise<IDBDatabase> | null = null;
-
-function openDb(): Promise<IDBDatabase> {
-    if (!dbPromise) {
-        const opening = new Promise<IDBDatabase>((resolve, reject) => {
-            try {
-                const req = window.indexedDB.open(DB_NAME, 1);
-                req.onupgradeneeded = () => {
-                    if (!req.result.objectStoreNames.contains(BLOB_STORE)) req.result.createObjectStore(BLOB_STORE);
-                };
-                req.onsuccess = () => resolve(req.result);
-                req.onerror = () => reject(req.error ?? new Error('IndexedDB unavailable'));
-                req.onblocked = () => reject(new Error('IndexedDB blocked'));
-            } catch (err) {
-                reject(err);
-            }
-        });
-        // Retry on the next call instead of caching a failure.
-        opening.catch(() => { if (dbPromise === opening) dbPromise = null; });
-        dbPromise = opening;
-    }
-    return dbPromise;
-}
-
-async function withBlobStore<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
-    const db = await openDb();
-    return new Promise<T | undefined>((resolve, reject) => {
-        const tx = db.transaction(BLOB_STORE, mode);
-        const req = run(tx.objectStore(BLOB_STORE));
-        tx.oncomplete = () => resolve(req ? req.result : undefined);
-        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
-        tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'));
-    });
-}
-
-const blobKey = (facilityId: string, fileId: string) => `${facilityId}:${fileId}`;
-
-/** Stores contents in IndexedDB, or in memory (lost on reload) when that fails. */
-async function putBlob(key: string, blob: Blob): Promise<void> {
-    try {
-        await withBlobStore('readwrite', s => s.put(blob, key));
-    } catch {
-        memoryBlobs.set(key, blob);
-    }
-}
-
-async function readBlob(key: string): Promise<Blob | null> {
-    const inMemory = memoryBlobs.get(key);
-    if (inMemory) return inMemory;
-    try {
-        const found = await withBlobStore<unknown>('readonly', s => s.get(key));
-        return found instanceof Blob ? found : null;
-    } catch {
-        return null;
-    }
-}
-
-async function removeBlobs(keys: string[]): Promise<void> {
-    keys.forEach(k => memoryBlobs.delete(k));
-    if (!keys.length) return;
-    try {
-        await withBlobStore('readwrite', s => { keys.forEach(k => s.delete(k)); });
-    } catch {
-        /* nothing stored, or storage is unavailable */
-    }
-}
-
-/* ── Helpers ─────────────────────────────────────────────────────────────────── */
-
-function newId(prefix: 'fld' | 'fil'): string {
-    let rand = '';
-    try {
-        rand = window.crypto.randomUUID();
-    } catch {
-        rand = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-    }
-    return `${prefix}_${rand}`;
-}
-
-function categoryFolder(id: ResourceCategory): ResourceFolder {
+function toFolder(v: unknown): ResourceFolder | null {
+    const r = rec(v);
+    if (!r || !str(r.id) || !str(r.name)) return null;
+    const id = str(r.id);
+    const parent = str(r.parent_id) || null;
     return {
         id,
         type: 'folder',
-        name: RESOURCE_CATEGORIES.find(c => c.id === id)!.name,
-        parent_id: null,
-        category: id,
-        system: true,
-        created_at: '',
-        updated_at: '',
-        created_by: null,
+        name: str(r.name),
+        parent_id: parent,
+        category: isCategoryId(r.category) ? r.category : isCategoryId(id) ? id : 'forms',
+        system: r.system === true || (isCategoryId(id) && !parent),
+        created_at: str(r.created_at),
+        updated_at: str(r.updated_at) || str(r.created_at),
+        created_by: actorOf(r.created_by),
     };
 }
 
-function categoryOf(meta: Meta, parentId: string): ResourceCategory {
-    let at: string | null = parentId;
-    for (let i = 0; at && !isCategoryId(at) && i <= meta.folders.length; i++) {
-        const id: string = at;
-        at = meta.folders.find(f => f.id === id)?.parent_id ?? null;
-    }
-    return isCategoryId(at) ? at : 'forms';
+function toFile(v: unknown): ResourceFile | null {
+    const r = rec(v);
+    if (!r || !str(r.id) || !str(r.name) || !str(r.parent_id)) return null;
+    const photo = photoOf(r.added_by_photo_url);
+    const size = typeof r.size === 'number' ? r.size : Number(r.size);
+    return {
+        id: str(r.id),
+        type: 'file',
+        name: str(r.name),
+        parent_id: str(r.parent_id),
+        category: isCategoryId(r.category) ? r.category : 'forms',
+        size: Number.isFinite(size) && size > 0 ? size : 0,
+        mime_type: str(r.mime_type),
+        created_at: str(r.created_at),
+        updated_at: str(r.updated_at) || str(r.created_at),
+        added_by: actorOf(r.added_by),
+        ...(photo ? { added_by_photo_url: photo } : {}),
+    };
 }
 
-const outFolder = (meta: Meta, f: StoredFolder): ResourceFolder => ({ ...f, type: 'folder', system: false, category: categoryOf(meta, f.parent_id!) });
-const outFile = (meta: Meta, f: StoredFile): ResourceFile => ({ ...f, type: 'file', category: categoryOf(meta, f.parent_id) });
+function toItem(v: unknown): ResourceItem {
+    const r = rec(v);
+    const item = r?.type === 'file' ? toFile(v) : toFolder(v);
+    if (!item) throw new ResourcesError('request_failed', 'The server sent back something unexpected. Refresh and try again.');
+    return item;
+}
 
-const folderExists = (meta: Meta, id: string) => isCategoryId(id) || meta.folders.some(f => f.id === id);
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const list = <T>(v: unknown, map: (x: unknown) => T | null): T[] =>
+    (Array.isArray(v) ? v : []).map(map).filter((x): x is T => x !== null);
+
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+
+/* ── Requests ────────────────────────────────────────────────────────────────── */
+
+const BASE = '/api/proxy/resources';
+const KNOWN_CODES = new Set<ResourcesErrorCode>([
+    'not_found', 'name_taken', 'invalid_name', 'invalid_move', 'invalid_request', 'locked', 'forbidden', 'too_large',
+]);
+
+function fallbackMessage(status: number): string {
+    if (status === 401) return 'Your session has ended. Sign in again.';
+    if (status === 403) return 'Only facility admins can change resources.';
+    if (status === 404) return 'This item no longer exists.';
+    if (status === 413) return 'That upload is too large.';
+    return 'Something went wrong. Try again.';
+}
+
+async function toError(res: Response): Promise<ResourcesError> {
+    let body: Rec | null = null;
+    try {
+        body = rec(await res.json());
+    } catch {
+        /* not JSON */
+    }
+    const rawCode = str(body?.code);
+    const code: ResourcesErrorCode = KNOWN_CODES.has(rawCode as ResourcesErrorCode)
+        ? rawCode as ResourcesErrorCode
+        : res.status === 404 ? 'not_found' : res.status === 413 ? 'too_large' : res.status === 403 ? 'forbidden' : 'request_failed';
+    const message = str(body?.error).trim() || str(body?.message).trim() || fallbackMessage(res.status);
+    return new ResourcesError(code, message, res.status);
+}
+
+async function call(path: string, init?: RequestInit): Promise<unknown> {
+    let res: Response;
+    try {
+        res = await fetch(`${BASE}${path}`, { credentials: 'include', cache: 'no-store', ...init });
+    } catch {
+        throw new ResourcesError('request_failed', 'Couldn’t reach Helix. Check your connection and try again.');
+    }
+    if (!res.ok) throw await toError(res);
+    const text = await res.text();
+    if (!text) return null;
+    try {
+        return JSON.parse(text);
+    } catch {
+        throw new ResourcesError('request_failed', 'The server sent back something unexpected. Refresh and try again.', res.status);
+    }
+}
+
+const json = (method: string, body: unknown): RequestInit => ({
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+});
 
 function cleanName(raw: string): string {
     const name = raw.replace(/\s+/g, ' ').trim();
@@ -315,222 +235,117 @@ function cleanName(raw: string): string {
     return name;
 }
 
-/** Ids of a folder and every folder below it. */
-function subtreeIds(meta: Meta, folderId: string): Set<string> {
-    const ids = new Set([folderId]);
-    let grew = true;
-    while (grew) {
-        grew = false;
-        for (const f of meta.folders) {
-            if (f.parent_id && ids.has(f.parent_id) && !ids.has(f.id)) {
-                ids.add(f.id);
-                grew = true;
-            }
-        }
-    }
-    return ids;
-}
-
-/** "Consent.pdf" → "Consent (2).pdf" when the name is already used in the folder. */
-function freeFileName(name: string, taken: string[]): string {
-    if (!taken.some(t => sameName(t, name))) return name;
-    const dot = name.lastIndexOf('.');
-    const base = dot > 0 ? name.slice(0, dot) : name;
-    const ext = dot > 0 ? name.slice(dot) : '';
-    for (let n = 2; ; n++) {
-        const candidate = `${base} (${n})${ext}`;
-        if (!taken.some(t => sameName(t, candidate))) return candidate;
-    }
-}
-
-const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
-
 /* ── API ─────────────────────────────────────────────────────────────────────── */
 
 /** Everything a facility has stored: the two categories, all sub-folders and all files. */
-export async function getTree(facilityId: string): Promise<ResourceTree> {
-    const meta = readMeta(facilityId);
+export async function getTree(_facilityId: string): Promise<ResourceTree> {
+    const data = rec(await call('/tree')) || {};
+    const folders = list(data.folders, toFolder);
+    const categories = RESOURCE_CATEGORIES.map(c => folders.find(f => f.id === c.id) || {
+        id: c.id, type: 'folder' as const, name: c.name, parent_id: null, category: c.id, system: true,
+        created_at: '', updated_at: '', created_by: null,
+    });
     return {
-        folders: [...RESOURCE_CATEGORIES.map(c => categoryFolder(c.id)), ...meta.folders.map(f => outFolder(meta, f)).sort(byName)],
-        files: meta.files.map(f => outFile(meta, f)).sort(byName),
+        folders: [...categories, ...folders.filter(f => !isCategoryId(f.id)).sort(byName)],
+        files: list(data.files, toFile).sort(byName),
     };
 }
 
 /** One folder's direct contents. `folderId` null lists the root (the two categories). */
 export async function listFolder(facilityId: string, folderId: string | null): Promise<FolderListing> {
-    const tree = await getTree(facilityId);
     if (folderId === null) {
+        const tree = await getTree(facilityId);
         return { folder: null, breadcrumb: [], folders: tree.folders.filter(f => f.parent_id === null), files: [] };
     }
-    const byId = new Map(tree.folders.map(f => [f.id, f]));
-    const folder = byId.get(folderId);
-    if (!folder) throw new ResourcesError('not_found', 'This folder no longer exists.');
-    const breadcrumb: ResourceFolder[] = [];
-    for (let at: ResourceFolder | undefined = folder; at; at = at.parent_id ? byId.get(at.parent_id) : undefined) breadcrumb.unshift(at);
+    const data = rec(await call(`/folders/${encodeURIComponent(folderId)}`)) || {};
+    const folder = toFolder(data.folder);
+    if (!folder) throw new ResourcesError('not_found', 'This folder no longer exists.', 404);
     return {
         folder,
-        breadcrumb,
-        folders: tree.folders.filter(f => f.parent_id === folderId),
-        files: tree.files.filter(f => f.parent_id === folderId),
+        breadcrumb: list(data.breadcrumb, toFolder),
+        folders: list(data.folders, toFolder).sort(byName),
+        files: list(data.files, toFile).sort(byName),
     };
 }
 
+/** `created_by` is set by the server from the signed-in admin. */
 export async function createFolder(
-    facilityId: string,
+    _facilityId: string,
     input: { parent_id: string; name: string; created_by?: ResourceActor | null },
 ): Promise<ResourceFolder> {
-    const meta = readMeta(facilityId);
-    const name = cleanName(input.name);
-    if (!folderExists(meta, input.parent_id)) throw new ResourcesError('not_found', 'The folder you’re adding to no longer exists.');
-    if (meta.folders.some(f => f.parent_id === input.parent_id && sameName(f.name, name))) {
-        throw new ResourcesError('name_taken', `There’s already a folder called “${name}” here.`);
-    }
-    const now = new Date().toISOString();
-    const folder: StoredFolder = { id: newId('fld'), name, parent_id: input.parent_id, created_at: now, updated_at: now, created_by: input.created_by ?? null };
-    const next = { ...meta, folders: [...meta.folders, folder] };
-    writeMeta(facilityId, next);
-    return outFolder(next, folder);
+    const folder = toItem(await call('/folders', json('POST', { parent_id: input.parent_id, name: cleanName(input.name) })));
+    if (folder.type !== 'folder') throw new ResourcesError('request_failed', 'The server sent back something unexpected. Refresh and try again.');
+    return folder;
 }
 
 /** Renames a sub-folder or a file. The Forms and Policies categories are fixed. */
-export async function renameItem(facilityId: string, itemId: string, rawName: string): Promise<ResourceItem> {
-    const meta = readMeta(facilityId);
+export async function renameItem(_facilityId: string, itemId: string, rawName: string): Promise<ResourceItem> {
     if (isCategoryId(itemId)) throw new ResourcesError('locked', 'Forms and Policies can’t be renamed.');
-    const name = cleanName(rawName);
-    const now = new Date().toISOString();
-
-    const folder = meta.folders.find(f => f.id === itemId);
-    if (folder) {
-        if (meta.folders.some(f => f.id !== itemId && f.parent_id === folder.parent_id && sameName(f.name, name))) {
-            throw new ResourcesError('name_taken', `There’s already a folder called “${name}” here.`);
-        }
-        const updated = { ...folder, name, updated_at: now };
-        const next = { ...meta, folders: meta.folders.map(f => (f.id === itemId ? updated : f)) };
-        writeMeta(facilityId, next);
-        return outFolder(next, updated);
-    }
-
-    const file = meta.files.find(f => f.id === itemId);
-    if (!file) throw new ResourcesError('not_found', 'This item no longer exists.');
-    if (meta.files.some(f => f.id !== itemId && f.parent_id === file.parent_id && sameName(f.name, name))) {
-        throw new ResourcesError('name_taken', `There’s already a file called “${name}” here.`);
-    }
-    const updated = { ...file, name, updated_at: now };
-    const next = { ...meta, files: meta.files.map(f => (f.id === itemId ? updated : f)) };
-    writeMeta(facilityId, next);
-    return outFile(next, updated);
+    return toItem(await call(`/items/${encodeURIComponent(itemId)}`, json('PATCH', { name: cleanName(rawName) })));
 }
 
 /** Moves a sub-folder or a file into another folder. A folder can't go into itself or its own sub-folders. */
-export async function moveItem(facilityId: string, itemId: string, targetFolderId: string): Promise<ResourceItem> {
-    const meta = readMeta(facilityId);
+export async function moveItem(_facilityId: string, itemId: string, targetFolderId: string): Promise<ResourceItem> {
     if (isCategoryId(itemId)) throw new ResourcesError('locked', 'Forms and Policies can’t be moved.');
-    if (!folderExists(meta, targetFolderId)) throw new ResourcesError('not_found', 'The destination folder no longer exists.');
-    const now = new Date().toISOString();
-
-    const folder = meta.folders.find(f => f.id === itemId);
-    if (folder) {
-        if (subtreeIds(meta, itemId).has(targetFolderId)) {
-            throw new ResourcesError('invalid_move', 'A folder can’t be moved into itself or one of its own sub-folders.');
-        }
-        if (folder.parent_id === targetFolderId) return outFolder(meta, folder);
-        if (meta.folders.some(f => f.parent_id === targetFolderId && sameName(f.name, folder.name))) {
-            throw new ResourcesError('name_taken', `The destination already has a folder called “${folder.name}”.`);
-        }
-        const updated = { ...folder, parent_id: targetFolderId, updated_at: now };
-        const next = { ...meta, folders: meta.folders.map(f => (f.id === itemId ? updated : f)) };
-        writeMeta(facilityId, next);
-        return outFolder(next, updated);
-    }
-
-    const file = meta.files.find(f => f.id === itemId);
-    if (!file) throw new ResourcesError('not_found', 'This item no longer exists.');
-    if (file.parent_id === targetFolderId) return outFile(meta, file);
-    if (meta.files.some(f => f.parent_id === targetFolderId && sameName(f.name, file.name))) {
-        throw new ResourcesError('name_taken', `The destination already has a file called “${file.name}”.`);
-    }
-    const updated = { ...file, parent_id: targetFolderId, updated_at: now };
-    const next = { ...meta, files: meta.files.map(f => (f.id === itemId ? updated : f)) };
-    writeMeta(facilityId, next);
-    return outFile(next, updated);
+    return toItem(await call(`/items/${encodeURIComponent(itemId)}`, json('PATCH', { parent_id: targetFolderId })));
 }
 
-/** Deletes a file, or a sub-folder with everything inside it. */
-export async function deleteItem(facilityId: string, itemId: string): Promise<DeleteResult> {
-    const meta = readMeta(facilityId);
+/** Deletes a file, or a sub-folder with everything inside it. Permanent. */
+export async function deleteItem(_facilityId: string, itemId: string): Promise<DeleteResult> {
     if (isCategoryId(itemId)) throw new ResourcesError('locked', 'Forms and Policies can’t be deleted.');
-
-    if (meta.folders.some(f => f.id === itemId)) {
-        const gone = subtreeIds(meta, itemId);
-        const goneFiles = meta.files.filter(f => gone.has(f.parent_id));
-        writeMeta(facilityId, {
-            folders: meta.folders.filter(f => !gone.has(f.id)),
-            files: meta.files.filter(f => !gone.has(f.parent_id)),
-        });
-        await removeBlobs(goneFiles.map(f => blobKey(facilityId, f.id)));
-        return { deleted_folders: gone.size, deleted_files: goneFiles.length };
-    }
-
-    if (!meta.files.some(f => f.id === itemId)) throw new ResourcesError('not_found', 'This item no longer exists.');
-    writeMeta(facilityId, { ...meta, files: meta.files.filter(f => f.id !== itemId) });
-    await removeBlobs([blobKey(facilityId, itemId)]);
-    return { deleted_folders: 0, deleted_files: 1 };
+    const data = rec(await call(`/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' })) || {};
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    return { deleted_folders: n(data.deleted_folders), deleted_files: n(data.deleted_files) };
 }
 
 /**
- * Adds files to a folder. Files over MAX_FILE_BYTES are skipped and reported in `rejected`;
- * a name already used in the folder gets a number, e.g. "Consent (2).pdf".
+ * Adds files to a folder, one request per file so a large batch never hits a request-size limit
+ * on the way. Files over MAX_FILE_BYTES are skipped and reported in `rejected`; the server renames
+ * a name already used in the folder, e.g. "Consent (2).pdf". `added_by` is set by the server.
  */
 export async function uploadFiles(
-    facilityId: string,
+    _facilityId: string,
     folderId: string,
     files: File[],
-    addedBy?: ResourceActor | null,
+    _addedBy?: ResourceActor | null,
 ): Promise<UploadResult> {
-    const before = readMeta(facilityId);
-    if (!folderExists(before, folderId)) throw new ResourcesError('not_found', 'The folder you’re uploading to no longer exists.');
-
-    const taken = before.files.filter(f => f.parent_id === folderId).map(f => f.name);
-    const uploaded: StoredFile[] = [];
+    const uploaded: ResourceFile[] = [];
     const rejected: UploadRejection[] = [];
-    const by = actorOf(addedBy);
-    const photo = photoOf(addedBy?.photo_url);
     for (const file of files) {
         if (file.size > MAX_FILE_BYTES) {
             rejected.push({ name: file.name, size: file.size, reason: 'too_large' });
             continue;
         }
-        const now = new Date().toISOString();
-        const record: StoredFile = {
-            id: newId('fil'),
-            name: freeFileName(file.name.replace(/[\\/]/g, '-').trim() || 'Untitled', taken),
-            parent_id: folderId,
-            size: file.size,
-            mime_type: file.type || '',
-            created_at: now,
-            updated_at: now,
-            added_by: by,
-            ...(photo ? { added_by_photo_url: photo } : {}),
-        };
-        await putBlob(blobKey(facilityId, record.id), file);
-        taken.push(record.name);
-        uploaded.push(record);
+        const form = new FormData();
+        form.append('files', file, file.name);
+        try {
+            const data = rec(await call(`/folders/${encodeURIComponent(folderId)}/files`, { method: 'POST', body: form })) || {};
+            uploaded.push(...list(data.uploaded, toFile));
+            for (const r of Array.isArray(data.rejected) ? data.rejected : []) {
+                const rr = rec(r);
+                rejected.push({
+                    name: str(rr?.name) || file.name,
+                    size: typeof rr?.size === 'number' ? rr.size : file.size,
+                    reason: rr?.reason === 'too_large' ? 'too_large' : 'storage_failed',
+                });
+            }
+        } catch (err) {
+            // A missing folder or lost permission fails the whole batch; anything else fails just this file.
+            if (err instanceof ResourcesError && (err.code === 'not_found' || err.code === 'forbidden' || err.status === 401)) throw err;
+            rejected.push({ name: file.name, size: file.size, reason: 'storage_failed' });
+        }
     }
-
-    // Re-read so a change made while contents were being stored isn't overwritten.
-    const latest = readMeta(facilityId);
-    const meta = { ...latest, files: [...latest.files, ...uploaded] };
-    if (uploaded.length) writeMeta(facilityId, meta);
-    return { uploaded: uploaded.map(f => outFile(meta, f)), rejected };
+    return { uploaded, rejected };
 }
 
 /** A file's contents, for download or preview. */
-export async function getFileBlob(facilityId: string, fileId: string): Promise<Blob> {
-    const meta = readMeta(facilityId);
-    if (!meta.files.some(f => f.id === fileId)) throw new ResourcesError('not_found', 'This file no longer exists.');
-    const blob = await readBlob(blobKey(facilityId, fileId));
-    if (!blob) {
-        throw new ResourcesError('content_unavailable', 'This file’s contents aren’t stored in this browser, so it can’t be opened here.');
+export async function getFileBlob(_facilityId: string, fileId: string): Promise<Blob> {
+    let res: Response;
+    try {
+        res = await fetch(`${BASE}/files/${encodeURIComponent(fileId)}/content`, { credentials: 'include', cache: 'no-store' });
+    } catch {
+        throw new ResourcesError('content_unavailable', 'Couldn’t reach Helix. Check your connection and try again.');
     }
-    return blob;
+    if (!res.ok) throw await toError(res);
+    return res.blob();
 }
