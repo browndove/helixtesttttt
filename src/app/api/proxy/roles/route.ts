@@ -13,6 +13,8 @@ type IncomingRoleBody = {
     department_id?: string;
     departmentId?: string;
     department?: string;
+    /** Workstation (care unit) id. A role takes a department or a workstation, never both. */
+    unit_id?: string;
     priority?: string;
     mandatory?: boolean;
     sign_in_allowed_user_ids?: string[];
@@ -112,8 +114,10 @@ export async function GET(req: NextRequest) {
         const { searchParams } = new URL(req.url);
         let url = new URL(`${API_BASE_URL}/api/v1/roles`);
         const departmentId = searchParams.get('department_id');
+        const unitId = searchParams.get('unit_id');
         const priority = searchParams.get('priority');
         if (departmentId) url.searchParams.set('department_id', departmentId);
+        if (unitId) url.searchParams.set('unit_id', unitId);
         if (priority) url.searchParams.set('priority', priority);
 
         const withFacility = await ensureFacilityOnUrl(req, API_BASE_URL, url);
@@ -158,17 +162,22 @@ export async function POST(req: NextRequest) {
         console.log('[createRole] Incoming body:', JSON.stringify({ name: body.name, department: body.department, department_id: body.department_id, facility_id: body.facility_id }));
         const facilityId = body.facility_id || body.facilityId || await resolveFacilityId(req, API_BASE_URL);
         console.log('[createRole] Resolved facilityId:', facilityId);
+        const unitId = typeof body.unit_id === 'string' ? body.unit_id.trim() : '';
         const departmentIdFromBody = body.department_id || body.departmentId;
-        const departmentId = facilityId
-            ? (departmentIdFromBody || await resolveDepartmentIdByName(req, facilityId, body.department))
-            : departmentIdFromBody;
+        // A workstation replaces the department; the backend 400s when both are sent.
+        const departmentId = unitId
+            ? undefined
+            : facilityId
+                ? (departmentIdFromBody || await resolveDepartmentIdByName(req, facilityId, body.department))
+                : departmentIdFromBody;
         console.log('[createRole] Resolved departmentId:', departmentId);
         const payload: Record<string, unknown> = {
             name: body.name,
             description: body.description || '',
             facility_id: facilityId,
-            department: body.department,
+            department: unitId ? undefined : body.department,
             department_id: departmentId,
+            unit_id: unitId || undefined,
             priority: resolvePriority(body),
             sign_in_allowed_user_ids: Array.isArray(body.sign_in_allowed_user_ids)
                 ? body.sign_in_allowed_user_ids

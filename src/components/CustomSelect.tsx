@@ -1,11 +1,13 @@
 'use client';
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { Fragment, useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 export type CustomSelectOption = {
     label: string;
     value: string;
     /** Shown on the closed trigger when set; dropdown still uses `label`. */
     triggerLabel?: string;
+    /** Options sharing a group are listed under that heading (keep them next to each other). */
+    group?: string;
 };
 interface Props {
     value: string;
@@ -224,13 +226,20 @@ export default function CustomSelect({
                 {!waitingForQuery && list.length === 0 && !(allowClear && !!value && !q.trim()) && (
                     <div style={{ padding: '10px 12px', fontSize: 12, color: 'var(--text-muted)', textAlign: 'center' }}>No results</div>
                 )}
-                {list.map(o => (
-                    <button key={o.value || o.label} type="button" onClick={() => { onChange(o.value); close(); }}
+                {list.map((o, i) => (
+                    <Fragment key={o.value || o.label}>
+                    {o.group && o.group !== list[i - 1]?.group && (
+                        <div style={{ padding: '8px 12px 4px', fontSize: 10.5, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted,#667085)', borderTop: i > 0 ? '1px solid var(--border-subtle,#e5e7eb)' : undefined }}>
+                            {o.group}
+                        </div>
+                    )}
+                    <button type="button" onClick={() => { onChange(o.value); close(); }}
                         style={{ width: '100%', padding: '8px 12px', fontSize: 13, lineHeight: 1.35, textAlign: 'left', whiteSpace: 'normal', background: o.value === value ? 'rgba(30,58,95,0.08)' : 'transparent', border: 'none', cursor: 'pointer', color: o.value === value ? '#1e3a5f' : '#172033', fontWeight: o.value === value ? 600 : 400 }}
                         onMouseEnter={e => { if (o.value !== value) e.currentTarget.style.background = '#F8FAFC'; }}
                         onMouseLeave={e => { e.currentTarget.style.background = o.value === value ? 'rgba(30,58,95,0.08)' : 'transparent'; }}>
                         {o.value === value && <span style={{ marginRight: 6, fontSize: 12 }}>✓</span>}{o.label}
                     </button>
+                    </Fragment>
                 ))}
                 {hiddenCount > 0 && (
                     <div style={{ padding: '8px 12px', fontSize: 12, color: 'var(--text-muted)', textAlign: 'center' }}>

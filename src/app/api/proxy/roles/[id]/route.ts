@@ -11,6 +11,8 @@ type RoleUpdateBody = {
     department_id?: string;
     departmentId?: string;
     department?: string;
+    /** Workstation (care unit) id; "" removes the workstation. */
+    unit_id?: string;
     sign_in_allowed_user_ids?: string[];
     enabled?: boolean;
     [key: string]: unknown;
@@ -115,6 +117,9 @@ export async function PUT(
         const payload: Record<string, unknown> = {};
         if (body.name !== undefined) payload.name = body.name;
         if (body.description !== undefined) payload.description = body.description;
+        // unit_id: "<id>" links a workstation (and clears the department); "" removes it.
+        const hasUnitId = typeof body.unit_id === 'string';
+        const unitId = hasUnitId ? (body.unit_id as string).trim() : '';
         const departmentName = typeof body.department === 'string' ? body.department.trim() : '';
         let resolvedDepartmentId = body.department_id || body.departmentId;
         console.log('[updateRole] Incoming department fields:', {
@@ -124,7 +129,7 @@ export async function PUT(
             departmentId: body.departmentId,
             departmentName,
         });
-        if (!resolvedDepartmentId && departmentName) {
+        if (!unitId && !resolvedDepartmentId && departmentName) {
             try {
                 const facilityId = await resolveFacilityId(req, API_BASE_URL);
                 if (facilityId) {
@@ -135,8 +140,13 @@ export async function PUT(
             }
         }
         // Mirror create-role payload shape for department updates.
-        if (body.department !== undefined) payload.department = departmentName || undefined;
-        if (resolvedDepartmentId !== undefined) payload.department_id = resolvedDepartmentId;
+        if (unitId) {
+            payload.unit_id = unitId;
+        } else {
+            if (hasUnitId) payload.unit_id = '';
+            if (body.department !== undefined) payload.department = departmentName || undefined;
+            if (resolvedDepartmentId !== undefined) payload.department_id = resolvedDepartmentId;
+        }
         if (Object.prototype.hasOwnProperty.call(body, 'sign_in_allowed_user_ids')) {
             payload.sign_in_allowed_user_ids = Array.isArray(body.sign_in_allowed_user_ids)
                 ? body.sign_in_allowed_user_ids

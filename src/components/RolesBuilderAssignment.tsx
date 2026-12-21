@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import TopBar from '@/components/TopBar';
-import CustomSelect from '@/components/CustomSelect';
+import CustomSelect, { type CustomSelectOption } from '@/components/CustomSelect';
 import {
     MacVibrancyToast,
     MacVibrancyToastPortal,
@@ -117,6 +117,9 @@ type Role = {
     department: string;
     department_id?: string;
     department_name?: string;
+    /** Workstation (care unit) the role belongs to, instead of a department. */
+    unit_id?: string;
+    unit?: { id?: string; name?: string } | null;
     mandatory: boolean;
     enabled: boolean;
     priority: string;
@@ -560,6 +563,12 @@ function resolveRoleDepartment(
     role: Record<string, unknown>,
     deptMap: Map<string, string>
 ): string {
+    // A role linked to a workstation shows the workstation's name.
+    const unitRaw = role.unit;
+    if (unitRaw && typeof unitRaw === 'object' && !Array.isArray(unitRaw)) {
+        const unitName = String((unitRaw as Record<string, unknown>).name || '').trim();
+        if (unitName) return unitName;
+    }
     const deptRaw = role.department;
     const deptName = String(role.department_name || '').trim();
     const deptId = String(role.department_id || role.departmentId || '').trim();
@@ -586,12 +595,66 @@ function resolveRoleDepartment(
     return '';
 }
 
+/** A department as GET /departments returns it, with the workstation it stands for (if any). */
+type DeptMeta = { id: string; name: string; workstation_type?: string; workstation_id?: string };
+/** A primary workstation from GET /units. */
+type WorkUnit = { id: string; name: string };
+
+/**
+ * Where a role belongs, as one dropdown value: `unit:<id>` (a workstation) or `dept:<id>`.
+ * POST/PUT /roles take unit_id or department_id, never both.
+ */
+function placeFieldsFor(key: string): { unit_id?: string; department_id?: string } {
+    if (key.startsWith('unit:')) return { unit_id: key.slice(5) };
+    if (key.startsWith('dept:')) return { department_id: key.slice(5) };
+    return {};
+}
+
+function parseDeptMeta(raw: unknown): DeptMeta[] {
+    const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+    const list = Array.isArray(raw) ? raw : (r ? (r.items || r.data || r.departments) : null);
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((d): DeptMeta[] => {
+        if (!d || typeof d !== 'object') return [];
+        const rec = d as Record<string, unknown>;
+        const id = typeof rec.id === 'string' ? rec.id : typeof rec.department_id === 'string' ? rec.department_id : '';
+        const nameRaw = rec.name ?? rec.department_name;
+        const name = typeof nameRaw === 'string' ? nameRaw.trim() : '';
+        if (!id || !name) return [];
+        return [{
+            id,
+            name,
+            ...(typeof rec.workstation_type === 'string' && rec.workstation_type ? { workstation_type: rec.workstation_type } : {}),
+            ...(typeof rec.workstation_id === 'string' && rec.workstation_id ? { workstation_id: rec.workstation_id } : {}),
+        }];
+    });
+}
+
+function parsePrimaryUnits(raw: unknown): WorkUnit[] {
+    const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+    const list = Array.isArray(raw) ? raw : (r ? (r.items || r.data || r.units) : null);
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((u): WorkUnit[] => {
+        if (!u || typeof u !== 'object') return [];
+        const rec = u as Record<string, unknown>;
+        const id = typeof rec.id === 'string' ? rec.id : '';
+        const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+        // Units moved to Other Departments have no roster and aren't workstations.
+        if (!id || !name || rec.workstation_type === 'other') return [];
+        return [{ id, name }];
+    });
+}
+
+const byPlaceName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
+
 export default function RolesBuilderAssignment() {
     const DESC_LIMIT = 200;
     const [roles, setRoles] = useState<Role[]>([]);
     const [policies, setPolicies] = useState<Policy[]>([]);
     const [departments, setDepartments] = useState<string[]>([]);
     const [deptIdMap, setDeptIdMap] = useState<Map<string, string>>(new Map());
+    const [deptMeta, setDeptMeta] = useState<DeptMeta[]>([]);
+    const [workUnits, setWorkUnits] = useState<WorkUnit[]>([]);
     /** Department UUID → display name (resolveRoleDepartment expects id → name). */
     const departmentIdToName = useMemo(() => {
         const m = new Map<string, string>();
@@ -600,6 +663,46 @@ export default function RolesBuilderAssignment() {
         });
         return m;
     }, [deptIdMap]);
+    /**
+     * Department dropdown: primary workstations, then departments that aren't workstations.
+     * A department that stands for a workstation is listed once, as the workstation.
+     * Without the workstation list (older backend or a failed fetch) it's the plain department list.
+     */
+    const placeOptions = useMemo((): CustomSelectOption[] => {
+        const unitIds = new Set(workUnits.map(u => u.id));
+        const unitNames = new Set(workUnits.map(u => u.name.toLowerCase()));
+        const depts = deptMeta
+            .filter(d => !(d.workstation_id && unitIds.has(d.workstation_id)) && !(d.workstation_type !== 'other' && unitNames.has(d.name.toLowerCase())))
+            .sort(byPlaceName);
+        if (!workUnits.length) return depts.map(d => ({ label: d.name, value: `dept:${d.id}` }));
+        return [
+            ...[...workUnits].sort(byPlaceName).map(u => ({ label: u.name, value: `unit:${u.id}`, group: 'Workstations' })),
+            ...depts.map(d => ({ label: d.name, value: `dept:${d.id}`, group: 'Other departments' })),
+        ];
+    }, [workUnits, deptMeta]);
+
+    const placeNameFor = useCallback(
+        (key: string) => placeOptions.find(o => o.value === key)?.label || '',
+        [placeOptions],
+    );
+
+    /** The dropdown value for a role's current workstation or department. */
+    const placeKeyForRole = useCallback((role: Role): string => {
+        const rec = role as unknown as Record<string, unknown>;
+        const nestedUnit = rec.unit && typeof rec.unit === 'object' ? rec.unit as Record<string, unknown> : null;
+        const unitId = String(role.unit_id || nestedUnit?.id || '').trim();
+        if (unitId && placeOptions.some(o => o.value === `unit:${unitId}`)) return `unit:${unitId}`;
+        const nestedDept = rec.department && typeof rec.department === 'object' ? rec.department as Record<string, unknown> : null;
+        const deptId = String(role.department_id || nestedDept?.id || '').trim();
+        if (deptId) {
+            const dept = deptMeta.find(d => d.id === deptId);
+            if (dept?.workstation_id && placeOptions.some(o => o.value === `unit:${dept.workstation_id}`)) return `unit:${dept.workstation_id}`;
+            if (placeOptions.some(o => o.value === `dept:${deptId}`)) return `dept:${deptId}`;
+        }
+        const name = String(role.department || '').trim().toLowerCase();
+        return name ? (placeOptions.find(o => o.label.toLowerCase() === name)?.value || '') : '';
+    }, [placeOptions, deptMeta]);
+
     const [toast, setToast] = useState<{ message: string; variant: MacVibrancyToastVariant } | null>(null);
     const [search, setSearch] = useState('');
     const [rolesPage, setRolesPage] = useState(1);
@@ -707,6 +810,7 @@ export default function RolesBuilderAssignment() {
             if (ok.depts && parsed.departments != null) {
                 const depts = parsed.departments;
                 setDepartments(extractDepartmentNames(depts));
+                setDeptMeta(parseDeptMeta(depts));
                 const deptRec = depts as Record<string, unknown>;
                 const list = Array.isArray(depts) ? depts : (deptRec.items || deptRec.data || deptRec.departments || []);
                 const nameToId = new Map<string, string>();
@@ -826,6 +930,13 @@ export default function RolesBuilderAssignment() {
 
     const fetchData = useCallback(async () => {
         const gen = ++fetchDataGenRef.current;
+        // Workstations for the Department dropdown; best effort, the page works without them.
+        void (async () => {
+            try {
+                const res = await fetch(await appendFacilityIdForProxy('/api/proxy/units'), { credentials: 'include' });
+                if (res.ok && gen === fetchDataGenRef.current) setWorkUnits(parsePrimaryUnits(await res.json()));
+            } catch { /* keep the department list */ }
+        })();
         try {
             const facilityId = currentRolesPageFacilityId();
             const [rolesUrl, deptsUrl, hospitalUrl] = await Promise.all([
@@ -1078,7 +1189,7 @@ export default function RolesBuilderAssignment() {
                     body: JSON.stringify({
                         name: tr.name,
                         description: tr.description,
-                        department_id: deptIdMap.get(templateDept) || undefined,
+                        ...placeFieldsFor(templateDept),
                         priority: 'critical',
                     }),
                 });
@@ -1282,8 +1393,7 @@ export default function RolesBuilderAssignment() {
             body: {
                 name: fullRoleName,
                 description: newRoleDesc.trim(),
-                department_id: deptIdMap.get(newRoleDept) || undefined,
-                department: newRoleDept || undefined,
+                ...placeFieldsFor(newRoleDept),
                 priority: newRoleMandatory ? 'critical' : 'standard',
                 mandatory: newRoleMandatory,
                 enabled: true,
@@ -1551,7 +1661,7 @@ export default function RolesBuilderAssignment() {
         setEditPrefix(prefix);
         setEditName(prefix ? suffix : role.name);
         setEditDesc(role.description || '');
-        setEditDept(role.department);
+        setEditDept(placeKeyForRole(role));
         setEditMandatory(Boolean(role.mandatory));
         const baseAllowed = Array.isArray(role.sign_in_allowed_user_ids) ? role.sign_in_allowed_user_ids : [];
         setEditRestricted(Boolean(role.sign_in_restricted) || baseAllowed.length > 0);
@@ -1602,17 +1712,9 @@ export default function RolesBuilderAssignment() {
         }
         setEditSaving(true);
         try {
-            const normalizedEditDept = editDept.trim();
-            const resolvedEditDeptId = normalizedEditDept
-                ? (
-                    deptIdMap.get(normalizedEditDept)
-                    || Array.from(deptIdMap.entries()).find(([name]) => name.trim().toLowerCase() === normalizedEditDept.toLowerCase())?.[1]
-                )
-                : undefined;
             const currentName = editingRole.name.trim();
             const nameChanged = nextName.trim() !== currentName;
-            const currentDept = String(editingRole.department || '').trim();
-            const deptChanged = normalizedEditDept !== currentDept;
+            const deptChanged = Boolean(editDept) && editDept !== placeKeyForRole(editingRole);
 
             const roleUpdatePayload: Record<string, unknown> = {
                 description: editDesc.trim(),
@@ -1624,10 +1726,8 @@ export default function RolesBuilderAssignment() {
                 ...(editIsTransferRole ? { external_messaging: true } : {}),
             };
             if (nameChanged) roleUpdatePayload.name = nextName;
-            if (deptChanged) {
-                if (resolvedEditDeptId) roleUpdatePayload.department_id = resolvedEditDeptId;
-                if (normalizedEditDept) roleUpdatePayload.department = normalizedEditDept;
-            }
+            // unit_id links a workstation and clears the department; department_id does the reverse.
+            if (deptChanged) Object.assign(roleUpdatePayload, placeFieldsFor(editDept));
 
             // 1. Update the role itself (omit unchanged name — backend 409s on duplicate names)
             const res = await fetch(`/api/proxy/roles/${editingRole.id}`, {
@@ -1713,7 +1813,7 @@ export default function RolesBuilderAssignment() {
                     : resolveRoleDepartment({ department: r.department as unknown } as Record<string, unknown>, departmentIdToName);
                 const responseDeptName =
                     resolveRoleDepartment(updatedRec, departmentIdToName)
-                    || editDept.trim()
+                    || placeNameFor(editDept)
                     || prevDeptStr;
                 return {
                     ...normalizeRoleForUi({ ...r, ...updated } as Role, departmentIdToName),
@@ -2136,11 +2236,11 @@ export default function RolesBuilderAssignment() {
                                 </div>
 
                                 <div style={{ marginBottom: 14 }}>
-                                    <label className="label">Department</label>
+                                    <label className="label">Workstation or department</label>
                                     <CustomSelect
                                         value={editDept}
                                         onChange={v => setEditDept(v)}
-                                        options={departments.map(d => ({ label: d, value: d }))}
+                                        options={placeOptions}
                                         placeholder="-- Select Department --"
                                     />
                                 </div>
@@ -2376,11 +2476,11 @@ export default function RolesBuilderAssignment() {
                                     </div>
 
                                     <div style={{ marginBottom: 18 }}>
-                                        <label className="label">Department (optional)</label>
+                                        <label className="label">Workstation or department (optional)</label>
                                         <CustomSelect
                                             value={templateDept}
                                             onChange={v => setTemplateDept(v)}
-                                            options={departments.map(d => ({ label: d, value: d }))}
+                                            options={placeOptions}
                                             placeholder="-- Select Department --"
                                         />
                                         <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 4 }}>All roles in the chain will be assigned to this department.</div>
@@ -2416,11 +2516,11 @@ export default function RolesBuilderAssignment() {
                                             />
                                         </div>
                                         <div>
-                                            <label className="label">Department</label>
+                                            <label className="label">Workstation or department</label>
                                             <CustomSelect
                                                 value={newRoleDept}
                                                 onChange={v => setNewRoleDept(v)}
-                                                options={departments.map(d => ({ label: d, value: d }))}
+                                                options={placeOptions}
                                                 placeholder="-- Select --"
                                             />
                                         </div>
