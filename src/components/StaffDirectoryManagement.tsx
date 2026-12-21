@@ -113,7 +113,7 @@ type StaffMember = {
     /** How the person entered the facility directory. */
     source?: 'admin_created' | 'directory' | 'self_join';
     patient_access: boolean;
-    /** When true, this staff member can manage schedules: their own flag, or admin access here. */
+    /** When true, this staff member manages schedules for at least one workstation. */
     is_scheduler: boolean;
     /** Their own scheduler flag, which the switch sets; undefined when the backend doesn't send it. */
     can_manage_schedule?: boolean;
@@ -2160,11 +2160,8 @@ export default function StaffDirectoryManagement() {
         return () => { canceled = true; };
     }, [selectedDetailId, editingSelected]);
     const [savingSchedulerId, setSavingSchedulerId] = useState<string | null>(null);
-    // The backend counts people with admin access here as schedulers whatever their own flag says,
-    // so when their own flag is off there is nothing left for the switch to turn off. The system role
-    // alone doesn't prove it; it only decides for backends that don't send can_manage_schedule.
-    const schedulerAlwaysOn = Boolean(selected?.is_scheduler)
-        && (selected?.can_manage_schedule === undefined ? selected?.role === 'admin' : !selected.can_manage_schedule);
+    /** `${staffId}:${unitId}` while one workstation's scheduler switch is saving. */
+    const [savingWorkstationScheduler, setSavingWorkstationScheduler] = useState<string | null>(null);
 
     /** undefined while loading, null if it couldn't load. */
     const selectedDetail = selectedDetailState && selectedDetailState.id === selectedDetailId ? selectedDetailState.data : undefined;
@@ -2555,12 +2552,66 @@ export default function StaffDirectoryManagement() {
             } else {
                 showToast(newVal
                     ? `Scheduler access for ${name} wasn’t saved`
-                    : `${name} can still schedule because of their admin access`, 'error');
+                    : `${name} can still schedule. Refresh to check their workstations.`, 'error');
             }
         } catch {
             showToast('Failed to update scheduler access', 'error');
         } finally {
             setSavingSchedulerId(null);
+        }
+    };
+
+    /** Scheduler access on one workstation (PUT /staff/{id}/workstations/{unit_id}). */
+    const toggleWorkstationScheduler = async (id: string, ws: { id: string; name: string }, current: boolean) => {
+        const key = `${id}:${ws.id}`;
+        if (savingWorkstationScheduler) return;
+        const newVal = !current;
+        const member = staff.find(s => s.id === id);
+        const name = `${member?.first_name ?? ''} ${member?.last_name ?? ''}`.trim() || 'this person';
+        setSavingWorkstationScheduler(key);
+        try {
+            const res = await fetch(staffUrl(`/api/proxy/staff/${id}/workstations/${encodeURIComponent(ws.id)}`), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ can_manage_schedule: newVal }),
+            });
+            const data: unknown = await res.json().catch(() => null);
+            if (!res.ok) {
+                const code = String((asRecord(data)?.error_code ?? asRecord(data)?.code ?? asRecord(data)?.error) || '');
+                const message = res.status === 409 && code === 'workstation_has_scheduler'
+                    ? `${ws.name} already has a scheduler from signup.`
+                    : res.status === 404
+                        ? `${name} doesn’t work at ${ws.name} any more. Refresh to see their workstations.`
+                        : res.status === 403
+                            ? 'Only facility admins can change scheduler access.'
+                            : apiErrorMessage(data, 'Failed to update scheduler access');
+                showToast(message, 'error');
+                return;
+            }
+            const rec = asRecord(asRecord(data)?.data) || asRecord(data);
+            if (rec && typeof rec.is_scheduler === 'boolean') {
+                const isScheduler = rec.is_scheduler;
+                setStaff(prev => prev.map(s => s.id === id ? { ...s, is_scheduler: isScheduler } : s));
+                setSelected(prev => prev && prev.id === id ? { ...prev, is_scheduler: isScheduler } : prev);
+            }
+            // Re-read the record so every workstation's switch shows what the server kept.
+            try {
+                const detailRes = await fetch(staffUrl(`/api/proxy/staff/${id}`), { credentials: 'include' });
+                if (detailRes.ok) {
+                    const detail: unknown = await detailRes.json();
+                    setSelectedDetailState(prev => (prev && prev.id === id ? { id, data: detail } : prev));
+                    const kept = parseStaffWorkstations(detail).find(w => w.id === ws.id)?.can_manage_schedule;
+                    if (kept !== undefined && kept !== newVal) {
+                        showToast(`Scheduler access for ${name} at ${ws.name} wasn’t saved`, 'error');
+                        return;
+                    }
+                }
+            } catch { /* keep the switch as the PUT reply left it */ }
+            showToast(newVal ? `${name} can now schedule ${ws.name}` : `${name} no longer schedules ${ws.name}`, 'success');
+        } catch {
+            showToast('Failed to update scheduler access', 'error');
+        } finally {
+            setSavingWorkstationScheduler(null);
         }
     };
 
@@ -2582,7 +2633,7 @@ export default function StaffDirectoryManagement() {
                 showToast('Failed to assign role', 'error');
                 return;
             }
-            // Admin access decides who can schedule, so the role change may have changed it.
+            // Keep the Scheduler column current after the role change.
             await refreshSchedulerAccess(id);
         } catch {
             setStaff(prev => prev.map(s => s.id === id ? { ...s, role: oldRole } : s));
@@ -2763,8 +2814,8 @@ export default function StaffDirectoryManagement() {
                 highest_qualification: trimmedHq || undefined,
                 department_id: resolvedDeptId || undefined,
                 patient_access: selected.patient_access,
-                // Scheduler access isn't edited here (Allow / Remove does that); resending it
-                // would grant real access to admins, who always read back as schedulers.
+                // Scheduler access isn't edited here: the switches in the detail panel set it per
+                // workstation, and resending it would set it on every workstation.
                 ...(editRankId ? { rank_id: editRankId } : {}),
                 ...(editAccountExpiresOn.trim()
                     ? { account_expires_on: editAccountExpiresOn.trim() }
@@ -4067,30 +4118,81 @@ export default function StaffDirectoryManagement() {
                                                 onClick={() => togglePatientAccess(selected.id, selected.patient_access)}
                                             />
                                         </div>
-                                        <div className="sdp-access">
-                                            <div className="sdp-access__text">
-                                                <div className="sdp-access__title">Scheduler</div>
-                                                <div className="sdp-access__sub">
-                                                    {schedulerAlwaysOn
-                                                        ? 'Their admin access lets them manage schedules'
-                                                        : selected.is_scheduler ? 'Can create and manage schedules' : 'Can’t manage schedules'}
+                                        {(() => {
+                                            const schedWorkstations = selectedDetail
+                                                ? parseStaffWorkstations(selectedDetail).filter(w => w.id && w.id !== 'not_applicable')
+                                                : [];
+                                            const perWorkstation = schedWorkstations.length > 0 && schedWorkstations.every(w => w.can_manage_schedule !== undefined);
+                                            if (perWorkstation) {
+                                                const on = schedWorkstations.filter(w => w.can_manage_schedule).length;
+                                                return (
+                                                    <div className="sdp-access sdp-access--stack">
+                                                        <div className="sdp-access__text">
+                                                            <div className="sdp-access__title">Scheduler</div>
+                                                            <div className="sdp-access__sub">
+                                                                {on === 0
+                                                                    ? 'Doesn’t manage schedules for any workstation'
+                                                                    : schedWorkstations.length === 1
+                                                                        ? 'Manages this workstation’s schedule'
+                                                                        : `Manages schedules for ${on} of ${schedWorkstations.length} workstations`}
+                                                            </div>
+                                                        </div>
+                                                        <ul className="sdp-ws-sched">
+                                                            {schedWorkstations.map(w => {
+                                                                const key = `${selected.id}:${w.id}`;
+                                                                return (
+                                                                    <li key={w.id}>
+                                                                        <span className="sdp-ws-sched__name">
+                                                                            {w.name}
+                                                                            {w.is_primary && <span className="sdp-ws-sched__main">Main</span>}
+                                                                        </span>
+                                                                        <button
+                                                                            type="button"
+                                                                            role="switch"
+                                                                            aria-checked={Boolean(w.can_manage_schedule)}
+                                                                            aria-label={`Scheduler for ${w.name}`}
+                                                                            aria-busy={savingWorkstationScheduler === key}
+                                                                            className="sdp-switch"
+                                                                            disabled={savingWorkstationScheduler !== null}
+                                                                            onClick={() => void toggleWorkstationScheduler(selected.id, w, Boolean(w.can_manage_schedule))}
+                                                                        />
+                                                                    </li>
+                                                                );
+                                                            })}
+                                                        </ul>
+                                                    </div>
+                                                );
+                                            }
+                                            if (selectedDetail && schedWorkstations.length === 0) {
+                                                return (
+                                                    <div className="sdp-access">
+                                                        <div className="sdp-access__text">
+                                                            <div className="sdp-access__title">Scheduler</div>
+                                                            <div className="sdp-access__sub">Add a workstation first. Scheduler access is set per workstation.</div>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            }
+                                            // Older backends: one flag for the whole person.
+                                            return (
+                                                <div className="sdp-access">
+                                                    <div className="sdp-access__text">
+                                                        <div className="sdp-access__title">Scheduler</div>
+                                                        <div className="sdp-access__sub">{selected.is_scheduler ? 'Can create and manage schedules' : 'Can’t manage schedules'}</div>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        role="switch"
+                                                        aria-checked={selected.is_scheduler}
+                                                        aria-label="Scheduler access"
+                                                        aria-busy={savingSchedulerId === selected.id}
+                                                        className="sdp-switch"
+                                                        disabled={savingSchedulerId !== null || selectedDetail === undefined}
+                                                        onClick={() => toggleScheduler(selected.id, selected.is_scheduler)}
+                                                    />
                                                 </div>
-                                            </div>
-                                            {schedulerAlwaysOn ? (
-                                                <span className="sdp-always-on">Always on for admins</span>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    role="switch"
-                                                    aria-checked={selected.is_scheduler}
-                                                    aria-label="Scheduler access"
-                                                    aria-busy={savingSchedulerId === selected.id}
-                                                    className="sdp-switch"
-                                                    disabled={savingSchedulerId !== null}
-                                                    onClick={() => toggleScheduler(selected.id, selected.is_scheduler)}
-                                                />
-                                            )}
-                                        </div>
+                                            );
+                                        })()}
                                         <div className="sdp-access">
                                             <div className="sdp-access__text">
                                                 <div className="sdp-access__title">System role</div>

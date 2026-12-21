@@ -1,9 +1,16 @@
 /**
  * Staff workstations from a staff record (GET /staff, GET /staff/{id}): `workstations` is
- * always an array of {id, name, is_primary}; `primary_workstation` may be an object or an id.
+ * always an array of {id, name, is_primary, can_manage_schedule}; `primary_workstation` may be an object or an id.
  * Ids are care unit ids, or `not_applicable` (same values as self-join `workstation_ids`).
  */
-export type StaffWorkstation = { id: string; name: string; is_primary: boolean; room?: string };
+export type StaffWorkstation = {
+    id: string;
+    name: string;
+    is_primary: boolean;
+    room?: string;
+    /** Scheduler access on this workstation; undefined when the backend doesn't send it. */
+    can_manage_schedule?: boolean;
+};
 
 function rec(v: unknown): Record<string, unknown> | null {
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -31,12 +38,24 @@ export function parseStaffWorkstations(raw: unknown): StaffWorkstation[] {
             const name = str(wr.name) || id;
             if (!name) return null;
             const room = str(wr.room_cubicle) || undefined;
-            return { id, name, is_primary: Boolean(wr.is_primary) || (!!id && id === primaryId), ...(room ? { room } : {}) };
+            return {
+                id,
+                name,
+                is_primary: Boolean(wr.is_primary) || (!!id && id === primaryId),
+                ...(room ? { room } : {}),
+                ...(typeof wr.can_manage_schedule === 'boolean' ? { can_manage_schedule: wr.can_manage_schedule } : {}),
+            };
         })
         .filter((w): w is StaffWorkstation => Boolean(w));
     if (primary && !list.some(w => w.is_primary) && str(primary.name)) {
         const room = str(primary.room_cubicle) || undefined;
-        list.unshift({ id: str(primary.id), name: str(primary.name), is_primary: true, ...(room ? { room } : {}) });
+        list.unshift({
+            id: str(primary.id),
+            name: str(primary.name),
+            is_primary: true,
+            ...(room ? { room } : {}),
+            ...(typeof primary.can_manage_schedule === 'boolean' ? { can_manage_schedule: primary.can_manage_schedule } : {}),
+        });
     }
     return list;
 }
