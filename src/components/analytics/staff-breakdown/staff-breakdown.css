@@ -1,218 +1,654 @@
-/* Analytics → Staffing & Coverage: "Who the users are". Matches the shared chart cards:
-   grey stat tiles (as on Call Insight), the Message Volume segmented switch, bars on a light track. */
+/* Analytics → Staffing & Coverage: "Who the users are".
+   Plain Helix: the shared card, heading and type scale, Helix blue for the measure, greys for
+   everything else. Surfaces and text come from the theme variables, so dark mode follows.
+   Layout follows the card's own width (container queries), not the window's. */
 
-.sb-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px;
+.sb-card {
+  container: sb-card / inline-size;
+  --sb-line: var(--bg-tertiary);
+  --sb-blue: #2980d3;
+  --sb-blue-deep: #104281;
+  --sb-blue-soft: #9ec5f4;
+  --sb-quiet: #8a94a3;
 }
 
-.sb-tile {
+/* The expanded panel scrolls, so its rows must keep their height rather than squash. */
+.sb-card > * {
+  flex-shrink: 0;
+}
+
+/* ── Summary strip: one bordered row, cells divided by hairlines ── */
+.sb-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  margin: 0;
+  border: 1px solid var(--sb-line);
+  border-radius: 12px;
+}
+
+.sb-summary__cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 8px;
   min-width: 0;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--bg-secondary);
+  padding: 12px 20px;
 }
 
-.sb-tile__label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
+.sb-summary__cell + .sb-summary__cell {
+  border-left: 1px solid var(--sb-line);
+}
+
+.sb-summary dt {
   font-size: 12px;
   color: var(--text-secondary);
-  text-overflow: ellipsis;
+}
+
+.sb-summary dd {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.sb-summary__cell.is-headline {
+  min-width: 132px;
+  padding-left: 16px;
+}
+
+.sb-summary__cell.is-headline dd b {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Doctors / other staff as one proportional bar */
+.sb-split {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+}
+
+.sb-split > span {
+  min-width: 4px;
+  border-radius: 4px;
+  background: var(--sb-blue-soft);
+}
+
+.sb-split > span.is-doctors {
+  background: var(--sb-blue-deep);
+}
+
+.dark .sb-card,
+.blue .sb-card {
+  --sb-blue-deep: #6da7ec;
+  --sb-blue-soft: #1c5cab;
+}
+
+.sb-split__none {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.sb-split__none b {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sb-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
 }
 
-.sb-tile__label i {
+.sb-split__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-split__legend > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sb-split__legend i {
+  align-self: center;
   width: 8px;
   height: 8px;
   flex-shrink: 0;
   border-radius: 50%;
+  background: var(--sb-blue-soft);
 }
 
-.sb-tile__value {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 18px;
-  font-weight: 700;
+.sb-split__legend i.is-doctors {
+  background: var(--sb-blue-deep);
+}
+
+.sb-split__legend b {
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
 }
 
-.sb-tile__value small {
+.sb-split__legend small {
   font-size: 12px;
-  font-weight: 500;
   color: var(--text-secondary);
+  opacity: 0.8;
 }
 
-/* Segmented switch, same as Message Volume's All / Critical / Standard */
-.sb-switch {
+/* A thin meter: how much of something is there */
+.sb-meter {
+  display: block;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--sb-line);
+}
+
+.sb-meter > span {
+  display: block;
+  width: var(--v);
+  height: 100%;
+  border-radius: 2px;
+  background: var(--sb-quiet);
+  transition: width 0.3s ease, background-color 0.15s;
+}
+
+.sb-meter.is-strong {
+  height: 8px;
+  border-radius: 4px;
+}
+
+.sb-meter.is-strong > span {
+  border-radius: 4px;
+  background: var(--sb-blue);
+}
+
+/* ── Body: the list of breakdowns beside the picked one ── */
+.sb-body {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  min-width: 0;
+}
+
+.sb-side {
+  /* Stays in view while a long list scrolls in the expanded panel. */
+  position: sticky;
+  top: 0;
   display: flex;
-  align-self: flex-start;
-  gap: 2px;
-  max-width: 100%;
-  padding: 2px;
-  overflow-x: auto;
-  border-radius: 8px;
-  background: var(--bg-tertiary);
-  scrollbar-width: none;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
 }
 
-.sb-switch::-webkit-scrollbar {
-  display: none;
+.sb-side__head,
+.sb-detail__cols {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--sb-quiet);
 }
 
-.sb-switch button {
-  flex-shrink: 0;
-  height: 24px;
+.sb-side__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 4px;
+}
+
+.sb-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+/* name | small meter | share filled in */
+.sb-rail__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 36px;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
   padding: 0 10px;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
+  text-align: left;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: color 0.15s, background-color 0.15s;
+  transition: background-color 0.15s, color 0.15s;
 }
 
-.sb-switch button:hover {
+.sb-rail__item:hover {
+  background: var(--bg-secondary);
   color: var(--text-primary);
 }
 
-.sb-switch button.is-on {
-  background: var(--bg-primary, #fff);
+.sb-rail__item.is-on {
+  background: var(--bg-secondary);
   color: var(--text-primary);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 
-.sb-switch button:focus-visible {
-  outline: 2px solid #2980d3;
+.sb-rail__item:focus-visible {
+  outline: 2px solid var(--sb-blue);
   outline-offset: 1px;
 }
 
-/* Donut + legend list (like Calls by Department and Message Volume Breakdown) */
-.sb-donut {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  align-items: center;
-  gap: 32px;
-  padding: 4px 0;
+.sb-rail__name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.sb-donut__chart {
-  position: relative;
-  width: 200px;
-  height: 200px;
+.sb-rail__item.is-on .sb-rail__name {
+  font-weight: 600;
 }
 
-.sb-donut__center {
-  position: absolute;
-  inset: 0;
+.sb-rail__pct {
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sb-rail__item .sb-meter {
+  height: 4px;
+}
+
+.sb-rail__item .sb-meter > span {
+  opacity: 0.7;
+}
+
+.sb-rail__item.is-on .sb-meter > span {
+  background: var(--sb-blue);
+  opacity: 1;
+}
+
+.sb-rail__item.is-on .sb-rail__pct {
+  color: var(--text-primary);
+}
+
+/* The picked breakdown */
+.sb-detail {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
+  gap: 10px;
+  min-width: 0;
 }
 
-.sb-donut__center b {
-  font-size: 24px;
+.sb-detail__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-height: 28px;
+  padding: 6px 0 4px;
+  border-bottom: 1px solid var(--sb-line);
+}
+
+.sb-detail__cols {
+  display: grid;
+  grid-template-columns: 36px 38px;
+  gap: 10px;
+  margin-left: auto;
+  text-align: right;
+}
+
+.sb-detail__head h4 {
+  margin: 0;
+  font-size: 13px;
   font-weight: 700;
-  line-height: 1;
   color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
 }
 
-.sb-donut__center span {
-  margin-top: 4px;
+.sb-detail__head p {
+  margin: 0;
   font-size: 12px;
   color: var(--text-secondary);
 }
 
-.sb-legend {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px 24px;
-  max-width: 440px;
+.sb-detail__head button,
+.sb-bar__more {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sb-detail__head button {
+  font-weight: 600;
+  color: var(--sb-blue);
+}
+
+.sb-detail__head button:hover {
+  text-decoration: underline;
+}
+
+.sb-detail__head button:focus-visible,
+.sb-bar__more:focus-visible {
+  outline: 2px solid var(--sb-blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Ranked bars: position | label | bar | count | share */
+.sb-bars {
+  display: flex;
+  flex-direction: column;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.sb-legend.is-two-col {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  max-width: 860px;
-}
-
-.sb-legend li {
+.sb-bar {
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto 40px;
+  grid-template-columns: 16px minmax(88px, min(34%, 280px)) minmax(0, 1fr) 36px 38px;
   align-items: center;
   gap: 10px;
   min-height: 32px;
+  margin: 0 -8px;
   padding: 0 8px;
   border-radius: 8px;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+  animation: sb-row-in 0.28s ease both;
+  animation-delay: calc(var(--i, 0) * 18ms);
 }
 
-.sb-legend li:hover {
+.sb-bar:hover {
   background: var(--bg-secondary);
 }
 
-.sb-legend li > i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
+.sb-bar__rank {
+  font-size: 11px;
+  color: var(--sb-quiet);
+  text-align: right;
 }
 
-.sb-legend__label {
+.sb-bar__label {
+  min-width: 0;
   overflow: hidden;
   color: var(--text-primary);
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.sb-legend li.is-unspecified .sb-legend__label {
+.sb-bar.is-other .sb-bar__label {
   color: var(--text-secondary);
 }
 
-.sb-legend b {
-  font-weight: 600;
+.sb-bar__more {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.sb-bar__more:hover {
   color: var(--text-primary);
 }
 
-.sb-legend small {
+.sb-bar__track {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-secondary);
+}
+
+.sb-bar:hover .sb-bar__track {
+  background: var(--bg-tertiary);
+}
+
+.sb-bar__fill {
+  display: block;
+  min-width: 3px;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--sb-blue);
+  transform-origin: left center;
+  animation: sb-bar-grow 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 18ms);
+}
+
+.sb-bar.is-other .sb-bar__fill {
+  background: var(--sb-quiet);
+  opacity: 0.45;
+}
+
+.sb-bar__count {
+  font-weight: 600;
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.sb-bar__pct {
   font-size: 12px;
   color: var(--text-secondary);
   text-align: right;
 }
 
-.sb-note {
-  margin: 0;
+/* Staff who haven't set this detail: kept apart from the ranking, hatched to read as "missing" */
+.sb-missing {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(40px, 1fr) 38px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  animation: sb-row-in 0.28s ease 0.12s both;
+}
+
+.sb-missing__text b {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sb-missing__track {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bg-tertiary);
+}
+
+.sb-missing__track > span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: repeating-linear-gradient(135deg, var(--sb-quiet) 0 2px, transparent 2px 5px);
+}
+
+.sb-missing__pct {
+  font-size: 12px;
+  text-align: right;
+}
+
+/* A breakdown nobody has filled in */
+.sb-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 16px;
+  border-radius: 10px;
+  background:
+    repeating-linear-gradient(135deg, var(--bg-tertiary) 0 1px, transparent 1px 7px),
+    var(--bg-secondary);
+  animation: sb-row-in 0.28s ease both;
+}
+
+.sb-empty b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sb-empty span {
   font-size: 12px;
   color: var(--text-secondary);
 }
 
-@media (max-width: 640px) {
-  .sb-donut {
+.sb-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* First load */
+.sb-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.sb-skeleton span {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  animation: sb-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes sb-pulse {
+  50% { opacity: 0.45; }
+}
+
+@keyframes sb-row-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+
+@keyframes sb-bar-grow {
+  from { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sb-bar,
+  .sb-bar__fill,
+  .sb-missing,
+  .sb-empty,
+  .sb-skeleton span { animation: none; }
+  .sb-meter > span { transition: none; }
+}
+
+/* ── Medium card: the breakdown list becomes a row of chips above the bars ── */
+@container sb-card (max-width: 760px) {
+  .sb-summary {
     grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
   }
 
-  .sb-legend,
-  .sb-legend.is-two-col {
-    width: 100%;
-    max-width: none;
+  .sb-summary__cell,
+  .sb-summary__cell.is-headline {
+    padding: 12px 14px;
+  }
+
+  .sb-summary__cell + .sb-summary__cell {
+    border-top: 1px solid var(--sb-line);
+    border-left: none;
+  }
+
+  .sb-summary__cell.is-headline {
+    flex-direction: row-reverse;
+    align-items: baseline;
+    justify-content: flex-end;
+  }
+
+  .sb-body {
     grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  /* Chips carry their share beside the name, so the caption explains it in one line. */
+  .sb-side {
+    position: static;
+  }
+
+  .sb-side__head {
+    justify-content: flex-start;
+    gap: 0;
+    padding: 0 0 2px;
+  }
+
+  .sb-side__head span:last-child {
+    text-transform: lowercase;
+  }
+
+  .sb-side__head span:last-child::before {
+    content: ', with the share of staff who have it ';
+    text-transform: none;
+  }
+
+  .sb-rail {
+    flex-direction: row;
+    gap: 6px;
+    margin: 0 -16px;
+    padding: 2px 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .sb-rail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .sb-rail__item {
+    display: flex;
+    flex: 0 0 auto;
+    box-shadow: inset 0 0 0 1px var(--sb-line);
+  }
+
+  .sb-rail__item .sb-meter {
+    width: 28px;
+  }
+
+  .sb-rail__item.is-on {
+    box-shadow: none;
+  }
+
+}
+
+/* ── Narrow card (phone): label and numbers share a line, the bar runs full width beneath ── */
+@container sb-card (max-width: 480px) {
+  .sb-bar {
+    grid-template-columns: 16px minmax(0, 1fr) auto 38px;
+    gap: 5px 10px;
+    padding-top: 7px;
+    padding-bottom: 8px;
+  }
+
+  .sb-bar__track {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    height: 6px;
+  }
+
+  .sb-missing {
+    grid-template-columns: minmax(0, 1fr) 38px;
+    gap: 8px 12px;
+  }
+
+  .sb-missing__track {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
 }
