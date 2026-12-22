@@ -129,15 +129,36 @@ solid for "also used others" {
 }
 
 .ui-engage {
-  min-width: 640px;
+  min-width: 720px;
+}
+
+/* Long headers wrap instead of spilling across the next column. */
+.ui-engage thead th {
+  white-space: normal;
+  vertical-align: bottom;
+  line-height: 1.2;
+  height: auto;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.ui-engage thead .ui-engage__th {
+  align-items: flex-end;
+  white-space: normal;
 }
 
 .ui-engage .ui-engage__feature {
-  width: 26%;
+  width: 22%;
 }
 
+.ui-engage thead th:nth-child(2) { width: 8%; }  /* People */
+.ui-engage thead th:nth-child(3) { width: 9%; }  /* Opens */
+.ui-engage thead th:nth-child(4) { width: 15%; } /* Median opens per user */
+.ui-engage thead th:nth-child(5) { width: 16%; } /* Heaviest user's share */
+.ui-engage thead th:nth-child(7) { width: 11%; } /* Only uses this */
+
 .ui-engage .ui-engage__back {
-  width: 22%;
+  width: 19%;
 }
 
 .ui-engage tbody th {
