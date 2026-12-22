@@ -11,6 +11,9 @@ import {
     type FeatureUsageMetrics,
 } from '@/lib/feature-usage-metrics';
 import FeatureUsageReport from './FeatureUsageReport';
+import { buildFeatureUsagePdf, type FeatureUsagePdfData } from './feature-usage-pdf';
+import StaffBreakdownSection from './StaffBreakdownSection';
+import { parseStaffBreakdowns, type StaffBreakdowns } from '@/lib/analytics/staff-breakdowns';
 import { KNOWN_FEATURE_COLORS, colorAt, halfWindowTrend } from './feature-report-helpers';
 import { parseUsageInsights, type UsageInsights } from './usage-insights';
 
@@ -262,6 +265,45 @@ function FeatureUsageContent() {
         URL.revokeObjectURL(url);
     };
 
+    const pdfDataRef = useRef<FeatureUsagePdfData | null>(null);
+    const handlePdfData = useCallback((data: FeatureUsagePdfData) => {
+        pdfDataRef.current = data;
+    }, []);
+
+    const exportPdf = async () => {
+        const data = pdfDataRef.current;
+        if (!metrics || !data) return;
+        const facilityName = facilityId
+            ? facilities.find((f) => f.id === facilityId)?.name || 'Selected facility'
+            : 'All facilities';
+        await buildFeatureUsagePdf({ ...data, facilityName, periodLabel, dateFrom, dateTo });
+    };
+
+    // Staff breakdown (a snapshot of active staff now, from /usage-metrics). Scoped by the facility
+    // picker only — no facility means the whole platform; it isn't affected by the date range.
+    const [staff, setStaff] = useState<StaffBreakdowns | null>(null);
+    const [staffLoading, setStaffLoading] = useState(true);
+    const [staffError, setStaffError] = useState<string | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        setStaffLoading(true);
+        setStaffError(null);
+        const qs = facilityId ? `?facility_id=${encodeURIComponent(facilityId)}` : '';
+        fetch(`/api/proxy/usage-metrics${qs}`, { cache: 'no-store' })
+            .then(async (res) => {
+                const json = await res.json().catch(() => null);
+                if (!res.ok) throw new Error((json && (json.error || json.message)) || `Failed (${res.status})`);
+                return json;
+            })
+            .then((json) => { if (!cancelled) setStaff(parseStaffBreakdowns(json)); })
+            .catch((err) => {
+                if (!cancelled) { setStaff(null); setStaffError(err instanceof Error ? err.message : 'Failed to load staff breakdown'); }
+            })
+            .finally(() => { if (!cancelled) setStaffLoading(false); });
+        return () => { cancelled = true; };
+    }, [facilityId]);
+
 
 
 
@@ -490,6 +532,21 @@ function FeatureUsageContent() {
 
                                 <button
                                     type="button"
+                                    className="fx-btn fx-btn--export"
+                                    onClick={exportPdf}
+                                    aria-label="Export feature usage as PDF"
+                                    title="Export the summary and feature table as PDF"
+                                    disabled={!metrics}
+                                >
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
+                                        <path d="M9 13h6M9 17h6M9 9h2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                                        <path d="M6 3h8l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                                    </svg>
+                                    <span>Export PDF</span>
+                                </button>
+
+                                <button
+                                    type="button"
                                     className="fx-btn fx-btn--icon"
                                     onClick={resetFilters}
                                     aria-label="Reset filters"
@@ -534,6 +591,7 @@ function FeatureUsageContent() {
                                 features={filteredFeatures}
                                 colorFor={colorForFeature}
                                 busy={loading}
+                                onPdfData={handlePdfData}
                                 summary={{
                                     totalOpens: totalInteractions,
                                     avgDau,
@@ -546,6 +604,13 @@ function FeatureUsageContent() {
                                 }}
                             />
                         )}
+
+                        <StaffBreakdownSection
+                            data={staff}
+                            loading={staffLoading}
+                            error={staffError}
+                            facilityLabel={facilityLabel}
+                        />
                     </div>
                 </div>
             </div>

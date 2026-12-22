@@ -6,6 +6,7 @@ import InfoTooltip from '@/components/info-tooltip';
 import type { FeatureUsageDay, FeatureUsageMetrics, FeatureUsageRow } from '@/lib/feature-usage-metrics';
 import type { UsageInsights } from './usage-insights';
 import { headcountKpis, niceTicks, WhoUsesWhatPanel } from './UsageInsights';
+import type { FeatureUsagePdfData } from './feature-usage-pdf';
 import './feature-usage.css';
 
 /**
@@ -307,7 +308,7 @@ type SortKey = 'label' | 'people' | 'opens' | 'ratio';
 /** Rows the features table shows before "Show all". */
 const TABLE_TOP = 8;
 
-type Kpi = { key: string; label: string; value: string; foot: React.ReactNode; info?: string; trend?: number | null };
+type Kpi = { key: string; label: string; value: string; foot: React.ReactNode; footText: string; info?: string; trend?: number | null };
 
 export default function FeatureUsageReport({
     metrics,
@@ -316,6 +317,7 @@ export default function FeatureUsageReport({
     colorFor,
     summary,
     busy = false,
+    onPdfData,
 }: {
     metrics: FeatureUsageMetrics;
     insights: UsageInsights | null;
@@ -325,6 +327,8 @@ export default function FeatureUsageReport({
     summary: FeatureUsageSummary;
     /** A refetch is in flight; the previous numbers stay on screen, dimmed. */
     busy?: boolean;
+    /** Receives the data behind the on-screen report, for the page's "Export PDF". */
+    onPdfData?: (data: FeatureUsagePdfData) => void;
 }) {
     const [measure, setMeasure] = useState<'users' | 'minutes'>('users');
     const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'opens', dir: 'desc' });
@@ -345,20 +349,27 @@ export default function FeatureUsageReport({
             const mau = active.monthly_active_users;
             const wau = active.weekly_active_users;
             const clinical = active.clinical_tool_users;
-            const push = (key: string, value: number | null, foot: React.ReactNode) => {
+            const push = (key: string, value: number | null, foot: React.ReactNode, footText: string) => {
                 const h = meta.get(key);
                 if (!h) return;
-                out.push({ key, label: h.label, info: h.info, value: value === null ? '–' : fmtInt(value), foot: value === null ? 'Not reported' : foot });
+                out.push({
+                    key, label: h.label, info: h.info,
+                    value: value === null ? '–' : fmtInt(value),
+                    foot: value === null ? 'Not reported' : foot,
+                    footText: value === null ? 'Not reported' : footText,
+                });
             };
-            push('mau', mau, meta.get('mau')?.hint);
-            push('wau', wau, mau ? <><b>{share(wau ?? 0, mau)}</b> of monthly active</> : meta.get('wau')?.hint);
-            push('peak', active.peak_concurrent_users, 'Busiest single hour');
-            push('clinical', clinical, summary.uniqueUsers > 0
-                ? <><b>{share(clinical ?? 0, summary.uniqueUsers)}</b> of active users</>
-                : 'In the selected period');
+            push('mau', mau, meta.get('mau')?.hint, meta.get('mau')?.hint ?? '');
+            push('wau', wau,
+                mau ? <><b>{share(wau ?? 0, mau)}</b> of monthly active</> : meta.get('wau')?.hint,
+                mau ? `${share(wau ?? 0, mau)} of monthly active` : meta.get('wau')?.hint ?? '');
+            push('peak', active.peak_concurrent_users, 'Busiest single hour', 'Busiest single hour');
+            push('clinical', clinical,
+                summary.uniqueUsers > 0 ? <><b>{share(clinical ?? 0, summary.uniqueUsers)}</b> of active users</> : 'In the selected period',
+                summary.uniqueUsers > 0 ? `${share(clinical ?? 0, summary.uniqueUsers)} of active users` : 'In the selected period');
         } else {
-            out.push({ key: 'unique', label: 'Active users', value: fmtInt(summary.uniqueUsers), foot: 'In the selected period' });
-            out.push({ key: 'dau', label: 'Active on a typical day', value: fmtOne(summary.avgDau), foot: 'Average per day', trend: summary.usersTrend });
+            out.push({ key: 'unique', label: 'Active users', value: fmtInt(summary.uniqueUsers), foot: 'In the selected period', footText: 'In the selected period' });
+            out.push({ key: 'dau', label: 'Active on a typical day', value: fmtOne(summary.avgDau), foot: 'Average per day', footText: 'Average per day', trend: summary.usersTrend });
         }
         // Whole-window figures from feature_overlap, unless the feature filter narrows the page.
         const allFeatures = features.length === metrics.features.length;
@@ -371,6 +382,9 @@ export default function FeatureUsageReport({
                 foot: overlap.median_opens_per_user !== null
                     ? <><b>{fmtOne(overlap.median_opens_per_user)}</b> typical, <b>{fmtOne(overlap.opens_per_user)}</b> average per person</>
                     : <><b>{fmtOne(overlap.opens_per_user)}</b> per person who used a feature</>,
+                footText: overlap.median_opens_per_user !== null
+                    ? `${fmtOne(overlap.median_opens_per_user)} typical · ${fmtOne(overlap.opens_per_user)} average per person`
+                    : `${fmtOne(overlap.opens_per_user)} per person who used a feature`,
             });
         } else {
             out.push({
@@ -378,6 +392,7 @@ export default function FeatureUsageReport({
                 label: 'Feature opens',
                 value: fmtInt(summary.totalOpens),
                 foot: <><b>{fmtOne(summary.opensPerUser)}</b> per active person</>,
+                footText: `${fmtOne(summary.opensPerUser)} per active person`,
             });
         }
         out.push({
@@ -385,6 +400,7 @@ export default function FeatureUsageReport({
             label: 'Helix AI questions',
             value: fmtInt(ask.question_count),
             foot: <>From <b>{people(ask.unique_users)}</b></>,
+            footText: `From ${people(ask.unique_users)}`,
         });
         return out;
     }, [active, metrics.to, metrics.features.length, features.length, overlap, summary, ask]);
@@ -440,6 +456,87 @@ export default function FeatureUsageReport({
         { id: 'users', label: 'Active users per day', value: fmtOne(summary.avgDau), trend: summary.usersTrend },
         { id: 'minutes', label: 'Time in app per person', value: fmtMinutes(metrics.time_in_app.avg_minutes_per_user_day), trend: summary.minutesTrend },
     ];
+
+    // The plain-data model behind the on-screen report, lifted to the page for "Export PDF".
+    const pdfData = useMemo<FeatureUsagePdfData>(() => {
+        const pctOf = (v: number, whole: number) => {
+            const p = whole > 0 ? (v / whole) * 100 : 0;
+            return p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`;
+        };
+        const sorted = [...features].filter(f => f.event_count > 0).sort((a, b) => b.event_count - a.event_count);
+        const named = sorted.slice(0, 6);
+        const rest = sorted.slice(named.length);
+        const topFeatures: { label: string; opens: number; pct: string; color: string | null }[] =
+            named.map(f => ({ label: f.label, opens: f.event_count, pct: pctOf(f.event_count, totalOpens), color: colorFor(f.id) }));
+        if (rest.length === 1) {
+            topFeatures.push({ label: rest[0].label, opens: rest[0].event_count, pct: pctOf(rest[0].event_count, totalOpens), color: colorFor(rest[0].id) });
+        } else if (rest.length > 1) {
+            const sum = rest.reduce((s, f) => s + f.event_count, 0);
+            topFeatures.push({ label: `${rest.length} other features`, opens: sum, pct: pctOf(sum, totalOpens), color: null });
+        }
+
+        const reach = [...features]
+            .sort((a, b) => b.event_count - a.event_count || b.unique_users - a.unique_users || a.label.localeCompare(b.label))
+            .map(f => ({
+                label: f.label,
+                people: f.unique_users,
+                reachPct: peopleBase > 0 ? (f.unique_users / peopleBase) * 100 : 0,
+                opens: f.event_count,
+                perPerson: f.unique_users > 0 ? f.event_count / f.unique_users : null,
+                sharePct: totalOpens > 0 ? (f.event_count / totalOpens) * 100 : null,
+                color: colorFor(f.id),
+            }));
+
+        const depth = overlap
+            ? overlap.by_feature.filter(f => f.users > 0).map(f => ({
+                label: f.label,
+                color: colorFor(f.id),
+                medianOpens: f.median_opens,
+                topShare: f.top_user_share_pct,
+                repeatPct: f.repeat_users_pct,
+            }))
+            : null;
+
+        const overlapHeadline = overlap ? [
+            { label: 'People using features', value: fmtInt(overlap.users_with_any_feature) },
+            { label: 'Use 2+ features', value: `${Math.round(overlap.multi_feature_pct)}%`, sub: `${fmtInt(overlap.multi_feature_users)} people` },
+            { label: 'Features per person', value: overlap.median_features_per_user == null ? '–' : fmtOne(overlap.median_features_per_user), sub: 'median' },
+            {
+                label: 'Opens per person',
+                value: overlap.median_opens_per_user == null
+                    ? (overlap.opens_per_user == null ? '–' : fmtOne(overlap.opens_per_user))
+                    : fmtOne(overlap.median_opens_per_user),
+                sub: overlap.opens_per_user != null ? `${fmtOne(overlap.opens_per_user)} average` : undefined,
+            },
+        ] : null;
+
+        return {
+            kpis: kpis.map(k => ({ label: k.label, value: k.value, foot: k.footText })),
+            daily: byDay.map(d => ({ day: d.day, users: d.users, minutes: d.avg_active_minutes })),
+            avgDau: summary.avgDau,
+            avgMinutes: metrics.time_in_app.avg_minutes_per_user_day,
+            totalOpens,
+            usedCount,
+            featureCount: features.length,
+            topFeatures,
+            peopleBase,
+            reach,
+            opensPerPerson: ratioRows.map(r => ({ label: r.label, value: r.value, color: colorFor(r.id) })),
+            ask: {
+                questions: ask.question_count,
+                people: ask.unique_users,
+                perPerson: ask.avg_questions_per_user,
+                perDay: ask.avg_questions_per_day,
+                shareOfActive: summary.uniqueUsers > 0 && ask.unique_users > 0 ? share(ask.unique_users, summary.uniqueUsers) : null,
+            },
+            depth,
+            overlapHeadline,
+        };
+    }, [features, totalOpens, usedCount, peopleBase, colorFor, ratioRows, overlap, kpis, byDay, summary, metrics.time_in_app.avg_minutes_per_user_day, ask]);
+
+    useEffect(() => {
+        onPdfData?.(pdfData);
+    }, [onPdfData, pdfData]);
 
     return (
         <div className={clsx('fx-body', busy && 'is-busy')} aria-busy={busy}>

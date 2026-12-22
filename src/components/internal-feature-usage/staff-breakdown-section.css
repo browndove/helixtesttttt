@@ -1,0 +1,96 @@
+/* Staff breakdown section on the Helix Internal Feature Usage page (fx- design language). */
+
+.sbx {
+  margin-top: 18px;
+}
+
+.sbx .fx-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.sbx-total {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.sbx-total__n {
+  display: block;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--fx-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.sbx-total__l {
+  font-size: 11px;
+  color: var(--fx-ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sbx-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.sbx-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--fx-line-strong);
+  border-radius: var(--fx-radius);
+  background: var(--fx-surface);
+  color: var(--fx-ink-2);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sbx-tab:hover {
+  background: var(--fx-fill-soft);
+  border-color: var(--fx-ink-3);
+}
+
+.sbx-tab.is-on {
+  background: var(--fx-ink);
+  border-color: var(--fx-ink);
+  color: #fff;
+}
+
+.sbx-tab__n {
+  font-size: 11px;
+  color: var(--fx-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sbx-tab.is-on .sbx-tab__n {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.sbx-bars li {
+  height: 24px;
+}
+
+.sbx--busy {
+  opacity: 0.55;
+  transition: opacity 0.12s ease;
+}
+
+@media (max-width: 640px) {
+  .sbx .fx-panel__head {
+    flex-direction: column;
+  }
+
+  .sbx-total {
+    text-align: left;
+  }
+}
