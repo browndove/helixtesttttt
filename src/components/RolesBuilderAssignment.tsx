@@ -54,6 +54,14 @@ import {
     rolesPageCacheKey,
 } from '@/lib/rolesAdminCache';
 import { appendFacilityIdForProxy } from '@/lib/facility-client';
+import { personFromStaff, type Person } from '@/lib/roster-api';
+import RoleDetail from '@/components/roles/RoleDetail';
+import RolesList from '@/components/roles/RolesList';
+import RolesSummary from '@/components/roles/RolesSummary';
+import { holderOf, matchesFilter, roleStats, type RoleFilter } from '@/components/roles/role-view';
+import { Field, OptionList, OptionRow, RoleDialog } from '@/components/roles/role-form';
+import { Callout, Icon, PeoplePicker, Switch } from '@/components/scheduling/roster-ui';
+import { PersonAvatar } from '@/components/scheduling/scheduler-parts';
 
 type EscalationLevel = {
     level: number;
@@ -141,15 +149,6 @@ type Role = {
     escalation_routing: RoutingRule[];
     escalation_levels: EscalationLevel[];
 };
-
-type StaffOption = {
-    id: string;
-    label: string;
-};
-
-function staffNameOnly(label: string): string {
-    return label.replace(/\s*\([^)]*\)\s*$/, '').trim();
-}
 
 function splitRoleName(name: string): { prefix: string; suffix: string } {
     const trimmed = String(name || '').trim();
@@ -432,6 +431,9 @@ const defaultRoutingRules: RoutingRule[] = [
 /** Level 1 = primary role; at most two further escalation targets (3 steps total). */
 const ESCALATION_LADDER_MAX_LEVELS = 3;
 
+/** A restricted role with no one allowed can't be signed in to, so it can't be saved that way. */
+const RESTRICTED_NEEDS_STAFF = 'Choose at least one staff member who can sign in, or turn Restricted sign-in off.';
+
 const ROLES_PER_PAGE = 25;
 
 function clampEscalationLevels(levels: EscalationLevel[]): EscalationLevel[] {
@@ -464,99 +466,19 @@ function extractDepartmentNames(raw: unknown): string[] {
     return Array.from(new Set(names));
 }
 
-function extractStaffOptions(raw: unknown): StaffOption[] {
-    let list: unknown = Array.isArray(raw)
+/** The staff list as people with a job title and photo, for avatars and the sign-in picker. */
+function extractStaffPeople(raw: unknown): Person[] {
+    const rec = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    const list = Array.isArray(raw)
         ? raw
-        : (raw && typeof raw === 'object'
-            ? ((raw as {
-                items?: unknown;
-                data?: unknown;
-                staff?: unknown;
-                results?: unknown;
-                users?: unknown;
-                rows?: unknown;
-                records?: unknown;
-            }).items
-                || (raw as {
-                    items?: unknown;
-                    data?: unknown;
-                    staff?: unknown;
-                    results?: unknown;
-                    users?: unknown;
-                    rows?: unknown;
-                    records?: unknown;
-                }).data
-                || (raw as {
-                    items?: unknown;
-                    data?: unknown;
-                    staff?: unknown;
-                    results?: unknown;
-                    users?: unknown;
-                    rows?: unknown;
-                    records?: unknown;
-                }).staff
-                || (raw as {
-                    items?: unknown;
-                    data?: unknown;
-                    staff?: unknown;
-                    results?: unknown;
-                    users?: unknown;
-                    rows?: unknown;
-                    records?: unknown;
-                }).results
-                || (raw as {
-                    items?: unknown;
-                    data?: unknown;
-                    staff?: unknown;
-                    results?: unknown;
-                    users?: unknown;
-                    rows?: unknown;
-                    records?: unknown;
-                }).users
-                || (raw as {
-                    items?: unknown;
-                    data?: unknown;
-                    staff?: unknown;
-                    results?: unknown;
-                    users?: unknown;
-                    rows?: unknown;
-                    records?: unknown;
-                }).rows
-                || (raw as {
-                    items?: unknown;
-                    data?: unknown;
-                    staff?: unknown;
-                    results?: unknown;
-                    users?: unknown;
-                    rows?: unknown;
-                    records?: unknown;
-                }).records)
-            : []);
-    if ((!Array.isArray(list) || list.length === 0) && raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        const firstArray = Object.values(raw as Record<string, unknown>).find(v => Array.isArray(v));
-        if (firstArray) list = firstArray;
-    }
-    if (!Array.isArray(list)) return [];
-    const rows = list
-        .map((item): StaffOption | null => {
-            if (!item || typeof item !== 'object') return null;
-            const r = item as Record<string, unknown>;
-            const id = String(r.id || r.staff_id || '').trim();
-            if (!id) return null;
-            const first = String(r.first_name || '').trim();
-            const last = String(r.last_name || '').trim();
-            const full = String(r.name || `${first} ${last}`.trim()).trim();
-            const email = String(r.email || '').trim();
-            const label = full || email || id;
-            return { id, label: email ? `${label} (${email})` : label };
-        })
-        .filter((s): s is StaffOption => Boolean(s));
+        : ['items', 'data', 'staff', 'results', 'users', 'rows', 'records'].map(k => rec[k]).find(Array.isArray)
+            || Object.values(rec).find(Array.isArray)
+            || [];
     const seen = new Set<string>();
-    return rows.filter(s => {
-        if (seen.has(s.id)) return false;
-        seen.add(s.id);
-        return true;
-    });
+    return (list as unknown[])
+        .map(personFromStaff)
+        .filter((p): p is Person => !!p && !seen.has(p.id) && !!seen.add(p.id))
+        .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function resolveRoleDepartment(
@@ -751,16 +673,39 @@ export default function RolesBuilderAssignment() {
 
     // Confirm delete state
     const [confirmDelete, setConfirmDelete] = useState<Role | null>(null);
-    const [staffOptions, setStaffOptions] = useState<StaffOption[]>([]);
+    /** Staff with job titles and photos, for avatars and the staff pickers. */
+    const [staffPeople, setStaffPeople] = useState<Person[]>([]);
+    const peopleById = useMemo(() => new Map(staffPeople.map(p => [p.id, p])), [staffPeople]);
+    /** Loading the staff list on its own, for the pickers: when the page's load left it empty. */
+    const [staffLoad, setStaffLoad] = useState<'idle' | 'loading' | 'failed'>('idle');
+    const loadStaff = useCallback(() => {
+        setStaffLoad('loading');
+        fetchAllStaffPayload({ credentials: 'include' }).then(
+            ({ ok, data }) => {
+                if (ok) setStaffPeople(extractStaffPeople(data));
+                setStaffLoad(ok ? 'idle' : 'failed');
+            },
+            () => setStaffLoad('failed'),
+        );
+    }, []);
+    /** Called when a staff picker is about to show: loads staff if there are none yet. */
+    const ensureStaff = () => { if (staffPeople.length === 0 && staffLoad !== 'loading') loadStaff(); };
+    /** Shown in place of a staff picker while there is no staff list. */
+    const staffMissingNote = (
+        <div className="wp-quiet">
+            <Icon name={staffLoad === 'failed' ? 'cloud_off' : 'group'} size={18} />
+            <span>{staffLoad === 'loading' ? 'Loading staff…' : staffLoad === 'failed' ? 'Couldn’t load the staff list.' : 'The staff list isn’t loaded yet.'}</span>
+            {staffLoad !== 'loading' && <button type="button" className="btn btn-secondary btn-xs" onClick={loadStaff}>{staffLoad === 'failed' ? 'Try again' : 'Load staff'}</button>}
+        </div>
+    );
+    /** Which roles the list shows; set from the summary strip or the list's own filter. */
+    const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
     const [facilityExternalEnabled, setFacilityExternalEnabled] = useState(true);
 
     // Expanded chain indicator in table
-    const [expandedChainRoleId, setExpandedChainRoleId] = useState<string | null>(null);
     // Expanded "other chains" in detail panel
     const [showOtherChains, setShowOtherChains] = useState(false);
     // Sign-in staff state
-    const [showSignIn, setShowSignIn] = useState(false);
-    const [signInUserId, setSignInUserId] = useState<string | null>(null);
     const [signInLoading, setSignInLoading] = useState(false);
 
     // Compute chain associations for every role: map role name → array of { source, levels }
@@ -841,10 +786,9 @@ export default function RolesBuilderAssignment() {
             }
 
             if (ok.staff && parsed.staff != null) {
-                setStaffOptions(extractStaffOptions(parsed.staff));
-            } else if (!ok.staff) {
-                setStaffOptions([]);
+                setStaffPeople(extractStaffPeople(parsed.staff));
             }
+            // When the staff request fails, the list already loaded stays: the pickers load it again on demand.
 
             if (ok.roles && parsed.roles != null) {
                 const data = parsed.roles;
@@ -1043,9 +987,11 @@ export default function RolesBuilderAssignment() {
     useEffect(() => { fetchData(); }, [fetchData]);
 
     const filteredRoles = roles.filter(r =>
-        r.name.toLowerCase().includes(search.toLowerCase()) ||
-        r.department.toLowerCase().includes(search.toLowerCase())
+        (r.name.toLowerCase().includes(search.toLowerCase()) ||
+        r.department.toLowerCase().includes(search.toLowerCase()))
+        && matchesFilter(r, roleFilter, peopleById)
     );
+    const stats = useMemo(() => roleStats(roles, peopleById), [roles, peopleById]);
 
     const rolesPageCount = Math.max(1, Math.ceil(filteredRoles.length / ROLES_PER_PAGE));
     /** Clamped rather than stored, so deleting or filtering roles can never leave the list on an empty page. */
@@ -1053,9 +999,40 @@ export default function RolesBuilderAssignment() {
     const rolesPageStart = (currentRolesPage - 1) * ROLES_PER_PAGE;
     const visibleRoles = filteredRoles.slice(rolesPageStart, rolesPageStart + ROLES_PER_PAGE);
 
-    useEffect(() => { setRolesPage(1); }, [search]);
+    useEffect(() => { setRolesPage(1); }, [search, roleFilter]);
 
     const selectedRole = roles.find(r => r.id === selectedId) || null;
+
+    /** Signs a staff member in to the selected role, replacing whoever is signed in. */
+    const signInStaff = async (role: Role, userId: string, name: string): Promise<boolean> => {
+        setSignInLoading(true);
+        try {
+            const res = await fetch(`/api/proxy/roles/${role.id}/sign-in-user`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ user_id: userId }),
+            });
+            if (!res.ok) {
+                showToast('Failed to sign in staff', 'error');
+                return false;
+            }
+            const updated = await res.json();
+            const [first, ...rest] = name.split(' ');
+            setRoles(prev => prev.map(r => r.id === role.id ? {
+                ...r,
+                signed_in_user: updated.signed_in_user || { id: userId, first_name: first, last_name: rest.join(' ') },
+                signed_in_by: updated.signed_in_by || undefined,
+                ...(updated.signed_in_at ? { signed_in_at: updated.signed_in_at } : {}),
+            } : r));
+            showToast(`${name} signed into ${role.name}`);
+            return true;
+        } catch {
+            showToast('Failed to sign in staff', 'error');
+            return false;
+        } finally {
+            setSignInLoading(false);
+        }
+    };
 
     useEffect(() => {
         if (!selectedId || !detailPanelRef.current) return;
@@ -1423,6 +1400,10 @@ export default function RolesBuilderAssignment() {
 
     const handleCreateRoleForEscalation = async () => {
         if (!newRoleName.trim()) return;
+        if (newRestricted && newAllowedUserIds.length === 0) {
+            showToast(RESTRICTED_NEEDS_STAFF, 'info');
+            return;
+        }
         if (!newRoleMandatory) {
             showToast('Escalation is only available for Critical roles. Turn on “This role must always be filled” first.', 'info');
             return;
@@ -1560,6 +1541,10 @@ export default function RolesBuilderAssignment() {
     /** Create role only (step 2 — skip escalation). */
     const handleAddRoleWithoutEscalation = async () => {
         if (!newRoleName.trim()) return;
+        if (newRestricted && newAllowedUserIds.length === 0) {
+            showToast(RESTRICTED_NEEDS_STAFF, 'info');
+            return;
+        }
         const { fullRoleName, body } = buildNewRolePayload();
         const duplicateName = findDuplicateRoleName(fullRoleName, roles);
         if (duplicateName) {
@@ -1702,6 +1687,10 @@ export default function RolesBuilderAssignment() {
 
     const handleSaveEdit = async (withEscalations = true) => {
         if (!editingRole || !editName.trim()) return;
+        if (editRestricted && editAllowedUserIds.length === 0) {
+            showToast(RESTRICTED_NEEDS_STAFF, 'info');
+            return;
+        }
         const nextName = buildRoleName(editPrefix, editName);
         const ladderLevels = clampEscalationLevels(editEscLevels);
         const filledEscalationLevels = getFilledEscalationLevels(ladderLevels);
@@ -1873,82 +1862,52 @@ export default function RolesBuilderAssignment() {
         setEditIsTransferRole(prev => (prev === tr ? prev : tr));
     }, [editingRole?.id, roles]);
 
+    // Restricted sign-in is on but no one is allowed: the dialogs hold Save and Next until that's fixed.
+    const editNeedsStaff = editRestricted && editAllowedUserIds.length === 0;
+    const newNeedsStaff = newRestricted && newAllowedUserIds.length === 0;
+
     const renderSignInRestriction = (
         restricted: boolean,
         setRestricted: (value: boolean) => void,
         allowedUserIds: string[],
         setAllowedUserIds: (ids: string[]) => void
-    ) => {
-        return (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderRadius: 'var(--radius-md)', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
-                    <div>
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>Restricted Sign-in</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 1 }}>
-                            If enabled, only selected staff can sign into this facility role.
-                        </div>
-                    </div>
-                    <label className="toggle">
-                        <input
-                            type="checkbox"
-                            checked={restricted}
-                            onChange={() => {
-                                const next = !restricted;
-                                setRestricted(next);
-                                if (!next) setAllowedUserIds([]);
-                            }}
+    ) => (
+        <OptionRow
+            icon={restricted ? 'lock' : 'lock_open'}
+            title="Restricted sign-in"
+            text="Only the staff you choose can sign in to this role."
+            on={restricted}
+            tag={restricted && allowedUserIds.length > 0 ? <span className="sd-count">{allowedUserIds.length}</span> : undefined}
+            control={(
+                <Switch
+                    label="Restricted sign-in"
+                    checked={restricted}
+                    onChange={next => {
+                        setRestricted(next);
+                        if (next) ensureStaff();
+                        else setAllowedUserIds([]);
+                    }}
+                />
+            )}
+        >
+            {restricted && (
+                <>
+                    {staffPeople.length === 0 ? staffMissingNote : (
+                        <PeoplePicker
+                            label="Staff allowed to hold this role"
+                            people={staffPeople}
+                            value={allowedUserIds}
+                            onChange={setAllowedUserIds}
+                            placeholder="Add staff by name or job title…"
                         />
-                        <span className="toggle-slider" />
-                    </label>
-                </div>
-
-                {restricted && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', borderRadius: 'var(--radius-md)', background: 'rgba(59,130,246,0.04)', border: '1px solid rgba(59,130,246,0.15)' }}>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                            Select staff members allowed to hold this role.
-                        </div>
-                        <CustomSelect
-                            value=""
-                            onChange={(v) => {
-                                if (!v) return;
-                                if (!allowedUserIds.includes(v)) {
-                                    setAllowedUserIds([...allowedUserIds, v]);
-                                }
-                            }}
-                            options={staffOptions
-                                .filter(s => !allowedUserIds.includes(s.id))
-                                .map(s => ({ label: s.label, value: s.id }))}
-                            placeholder={staffOptions.length > 0 ? '-- Add staff to allowlist --' : '-- No staff available --'}
-                        />
-                        {allowedUserIds.length > 0 ? (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                                {allowedUserIds.map(uid => {
-                                    const staff = staffOptions.find(s => s.id === uid);
-                                    return (
-                                        <span key={uid} className="badge badge-info" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, paddingRight: 4 }}>
-                                            {staff?.label || uid}
-                                            <button
-                                                type="button"
-                                                onClick={() => setAllowedUserIds(allowedUserIds.filter(id => id !== uid))}
-                                                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'inherit', display: 'inline-flex', alignItems: 'center', padding: 0 }}
-                                                title="Remove"
-                                            >
-                                                <span className="material-icons-round" style={{ fontSize: 12 }}>close</span>
-                                            </button>
-                                        </span>
-                                    );
-                                })}
-                            </div>
-                        ) : (
-                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                                No staff selected yet.
-                            </div>
-                        )}
-                    </div>
-                )}
-            </div>
-        );
-    };
+                    )}
+                    {allowedUserIds.length === 0
+                        ? <div className="rl-opt__need" role="alert"><Icon name="error_outline" size={14} />{RESTRICTED_NEEDS_STAFF}</div>
+                        : staffPeople.length === 0 && <div className="rl-opt__none">{allowedUserIds.length} staff allowed. Their names show once the staff list loads.</div>}
+                </>
+            )}
+        </OptionRow>
+    );
 
     const renderEscalationLadder = (
         levels: EscalationLevel[],
@@ -1983,15 +1942,13 @@ export default function RolesBuilderAssignment() {
             if (lvl.level === 1 && primaryName) return true;
             return Boolean(lvl.target?.trim());
         };
+        const rolesByName = new Map(roles.map(r => [r.name.toLowerCase(), r]));
         return (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 16 }}>
-                <div style={{ marginBottom: 2 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 2 }}>Escalation Ladder</div>
-                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                        Level 1 is always this role (cannot be changed). Use <strong style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Add escalation level</strong> for up to two more <strong style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Critical</strong> targets. The <strong style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>last role</strong> in the chain has no timer — only roles above it do.
-                    </div>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
+            <div className="rl-ed">
+                <Callout icon="info">
+                    Step 1 is always this role. Add up to two more <strong>Critical</strong> roles for a message to move on to. The last role in the chain has no timer.
+                </Callout>
+                <ol className="rl-ladder">
                     {sorted.map((lvl, i) => {
                         const showDelay = ladderRowShowsDelay(sorted, i, (_, idx) => rowHasEscalationTarget(sorted[idx]));
                         const occupiedForRow = [
@@ -2000,37 +1957,21 @@ export default function RolesBuilderAssignment() {
                                 .filter(l => l.level !== lvl.level && l.target.trim())
                                 .map(l => l.target.trim()),
                         ];
+                        const fixed = lvl.level === 1 && !!primaryName;
+                        // Who is signed in to the chosen role right now, so a vacant step is plain to see.
+                        const targetRole = rolesByName.get((fixed ? primaryName : lvl.target).trim().toLowerCase());
+                        const holder = targetRole ? holderOf(targetRole, peopleById) : null;
                         return (
-                        <div key={ladderLevelReactKey(lvl, i)} style={{ display: 'flex', alignItems: 'stretch', gap: 10 }}>
-                            {/* Level number + connector line */}
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 28, flexShrink: 0 }}>
-                                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: '50%', background: 'var(--helix-primary)', color: '#fff', fontSize: 11, fontWeight: 700, flexShrink: 0, zIndex: 1 }}>{lvl.level}</span>
-                                {i < sorted.length - 1 && (
-                                    <div style={{ width: 2, flex: 1, background: 'var(--border-default)', minHeight: 12 }} />
-                                )}
-                            </div>
-                            {/* Row content */}
-                            <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: i < sorted.length - 1 ? 0 : 0, borderRadius: 'var(--radius-md)', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', marginTop: i === 0 ? 0 : 4 }}>
-                                {lvl.level === 1 && primaryName ? (
-                                    <div
-                                        style={{
-                                            flex: 1,
-                                            height: 36,
-                                            padding: '0 10px',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            border: '1px solid var(--border-default)',
-                                            borderRadius: 'var(--radius-md)',
-                                            background: 'var(--surface-3)',
-                                            color: 'var(--text-secondary)',
-                                            fontSize: 13,
-                                            fontWeight: 600,
-                                        }}
-                                        title="Level 1 is fixed to this role"
-                                    >
-                                        {primaryName}
+                        <li key={ladderLevelReactKey(lvl, i)} className={`rl-step${fixed ? ' is-current' : ''}${targetRole?.enabled && !holder ? ' is-vacant' : ''}`}>
+                            <span className="rl-step__rail"><span className="rl-step__num">{lvl.level}</span></span>
+                            <div className="rl-step__card">
+                                {fixed ? (
+                                    <div className="rl-step__top" title="Step 1 is fixed to this role">
+                                        <span className="rl-step__name">{primaryName}</span>
+                                        <span className="rl-step__here">This role</span>
                                     </div>
                                 ) : (
+                                    <div className="rl-ed__pick">
                                     <CustomSelect
                                         value={lvl.target}
                                         onChange={v => {
@@ -2050,14 +1991,35 @@ export default function RolesBuilderAssignment() {
                                             t === lvl.target
                                             || !escalationTargetsConflict(t, occupiedForRow, roleNameToIdLowerForEscalation)
                                         )).map(t => ({ label: t, value: t }))}
-                                        placeholder="-- Select Role --"
-                                        style={{ flex: 1, minWidth: 200 }}
+                                        placeholder="Choose a role…"
+                                        style={{ flex: 1, minWidth: 0 }}
                                         dropdownMinWidth={380}
                                     />
+                                    <button type="button" className="btn btn-ghost btn-xs rl-ed__remove" onClick={() => handleRemoveLevel(lvl.level)} title="Remove step" aria-label={`Remove step ${lvl.level}`}>
+                                        <Icon name="close" size={16} />
+                                    </button>
+                                    </div>
                                 )}
-                                {!showDelay ? (
-                                    <span style={{ fontSize: 10, color: 'var(--text-muted)', width: 100, flexShrink: 0, textAlign: 'center' }} title="Final role — no timer">—</span>
-                                ) : (
+                                {targetRole && (
+                                    <div className="rl-step__who">
+                                        {!targetRole.enabled ? (
+                                            <span className="rl-step__none"><Icon name="block" size={13} />Disabled</span>
+                                        ) : holder ? (
+                                            <>
+                                                <PersonAvatar id={holder.id} name={holder.name} photo={holder.photo} size={20} />
+                                                <span className="rl-step__person">{holder.name}</span>
+                                                {holder.job && <span className="rl-step__job">{holder.job}</span>}
+                                            </>
+                                        ) : (
+                                            <span className="rl-step__vacant"><Icon name="person_off" size={13} />No one signed in</span>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                            {showDelay && (
+                                <div className="rl-step__wait">
+                                    <Icon name="schedule" size={14} />
+                                    <span>No reply in</span>
                                 <CustomSelect
                                     value={lvl.delay}
                                     onChange={v => {
@@ -2074,75 +2036,30 @@ export default function RolesBuilderAssignment() {
                                     }}
                                         options={ESCALATION_DELAY_OPTIONS.map(d => ({ label: d, value: d }))}
                                     placeholder="Delay"
-                                    style={{ width: 112, minWidth: 112 }}
+                                    style={{ width: 124, minWidth: 124 }}
                                     maxH={200}
                                     allowCustom
                                     customPlaceholder="e.g. 45 sec, 2 min"
                                     dropdownMinWidth={260}
                                 />
-                                )}
-                                {!(lvl.level === 1 && primaryName) && (
-                                    <button
-                                        type="button"
-                                        onClick={() => handleRemoveLevel(lvl.level)}
-                                        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2, display: 'inline-flex', alignItems: 'center', color: 'var(--text-muted)', borderRadius: 'var(--radius-sm)', transition: 'color 0.15s' }}
-                                        title="Remove level"
-                                        onMouseEnter={e => (e.currentTarget.style.color = 'var(--danger)')}
-                                        onMouseLeave={e => (e.currentTarget.style.color = 'var(--text-muted)')}
-                                    >
-                                        <span className="material-icons-round" style={{ fontSize: 15 }}>close</span>
-                                    </button>
-                                )}
-                            </div>
-                        </div>
+                                    <span>then</span>
+                                </div>
+                            )}
+                        </li>
                         );
                     })}
-                </div>
-                {sorted.length < ESCALATION_LADDER_MAX_LEVELS && (
-                    <button
-                        type="button"
-                        className="btn btn-secondary btn-xs"
-                        onClick={handleAddLevel}
-                        style={{ alignSelf: 'flex-start', marginTop: 4 }}
-                    >
-                        <span className="material-icons-round" style={{ fontSize: 13 }}>add</span>
-                        Add escalation level
+                </ol>
+                {sorted.length < ESCALATION_LADDER_MAX_LEVELS ? (
+                    <button type="button" className="rl-ed__add" onClick={handleAddLevel}>
+                        <Icon name="add" size={16} />
+                        {sorted.length === 0 ? 'Start the chain' : 'Add escalation step'}
                     </button>
+                ) : (
+                    <p className="rl-ed__max">A chain has up to {ESCALATION_LADDER_MAX_LEVELS} steps.</p>
                 )}
             </div>
         );
     };
-
-    // --- Step indicators ---
-    const renderStepIndicator = (currentStep: number, isCritical: boolean) => {
-
-        return (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 0, marginBottom: 20 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{
-                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                        width: 26, height: 26, borderRadius: '50%', fontSize: 12, fontWeight: 700,
-                        background: currentStep >= 1 ? 'var(--helix-primary)' : 'var(--surface-2)',
-                        color: currentStep >= 1 ? '#fff' : 'var(--text-muted)',
-                        border: `2px solid ${currentStep >= 1 ? 'var(--helix-primary)' : 'var(--border-default)'}`,
-                    }}>1</span>
-                    <span style={{ fontSize: 12, fontWeight: currentStep === 1 ? 700 : 500, color: currentStep === 1 ? 'var(--text-primary)' : 'var(--text-muted)' }}>Basic Info</span>
-                </div>
-                <div style={{ flex: '0 0 40px', height: 2, background: currentStep >= 2 ? 'var(--helix-primary)' : 'var(--border-subtle)', margin: '0 8px', borderRadius: 1 }} />
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{
-                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                        width: 26, height: 26, borderRadius: '50%', fontSize: 12, fontWeight: 700,
-                        background: currentStep >= 2 ? 'var(--helix-primary)' : 'var(--surface-2)',
-                        color: currentStep >= 2 ? '#fff' : 'var(--text-muted)',
-                        border: `2px solid ${currentStep >= 2 ? 'var(--helix-primary)' : 'var(--border-default)'}`,
-                    }}>2</span>
-                    <span style={{ fontSize: 12, fontWeight: currentStep === 2 ? 700 : 500, color: currentStep === 2 ? 'var(--text-primary)' : 'var(--text-muted)' }}>Escalation Settings</span>
-                </div>
-            </div>
-        );
-    };
-
 
     if (loading) {
         const shimmer = {
@@ -2181,208 +2098,219 @@ export default function RolesBuilderAssignment() {
                 </MacVibrancyToastPortal>
             )}
 
-            {/* Edit Modal */}
+            {/* Edit a role */}
             {editingRole && (
-                <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.4)' }}>
-                    <div className="fade-in card" style={{ width: 540, maxHeight: '85vh', overflow: 'auto', padding: '28px 28px 24px', boxShadow: '0 8px 32px rgba(0,0,0,0.18)' }} onClick={e => e.stopPropagation()}>
-                        <h3 style={{ fontSize: 16, marginBottom: 16 }}>Edit Role</h3>
-
-                        {renderStepIndicator(editStep, editMandatory)}
-
-                        {editStep === 1 && (
-                            <>
-                                <div style={{ marginBottom: 14 }}>
-                                    <label className="label">Role Name</label>
-                                    {editPrefix ? (
-                                        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 0.45fr) minmax(0, 1fr)', gap: 8 }}>
-                                            <input
-                                                className="input"
-                                                value={editPrefix}
-                                                disabled
-                                                style={{ fontSize: 13, backgroundColor: 'var(--surface-2)', cursor: 'not-allowed' }}
-                                            />
+                <RoleDialog
+                    icon="edit"
+                    title="Edit role"
+                    subtitle={editingRole.name}
+                    step={editStep}
+                    onClose={() => setEditingRole(null)}
+                    footer={editStep === 1 ? (
+                        <>
+                            <button className="btn btn-secondary btn-sm" onClick={() => setEditingRole(null)}>Cancel</button>
+                            <span className="rl-dialog__spacer" />
+                            {editNeedsStaff && <span className="rl-dialog__need"><Icon name="error_outline" size={14} />Choose who can sign in</span>}
+                            <button
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => handleSaveEdit(false)}
+                                disabled={editSaving || !editName.trim() || editNeedsStaff}
+                            >
+                                {editSaving ? 'Saving...' : 'Save changes'}
+                            </button>
+                            <button
+                                className="btn btn-primary btn-sm"
+                                onClick={() => {
+                                    if (!editMandatory) {
+                                        showToast('Escalation is only available for Critical roles. Turn on “This role must always be filled” first.', 'info');
+                                        return;
+                                    }
+                                    const primary = buildRoleName(editPrefix, editName) || editingRole.name;
+                                    setEditEscLevels(prev => ensurePrimaryEscalationLevel(prev, primary));
+                                    setEditStep(2);
+                                }}
+                                disabled={!editName.trim() || editNeedsStaff}
+                            >
+                                Next: Escalation
+                                <Icon name="arrow_forward" size={15} />
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <button className="btn btn-secondary btn-sm" onClick={() => setEditStep(1)}>
+                                <Icon name="arrow_back" size={15} />
+                                Back
+                            </button>
+                            <span className="rl-dialog__spacer" />
+                            <button className="btn btn-primary btn-sm" onClick={() => handleSaveEdit()} disabled={editSaving || !editName.trim()}>
+                                <Icon name="check" size={15} />
+                                {editSaving ? 'Saving...' : 'Save changes'}
+                            </button>
+                        </>
+                    )}
+                >
+                    {editStep === 1 && (
+                        <>
+                            <div className="rl-fields">
+                                <div className="rl-field--wide">
+                                    <Field label="Role name">
+                                        {editPrefix ? (
+                                            <div className="rl-name">
+                                                <input className="input" value={editPrefix} disabled aria-label="Facility prefix" />
+                                                <input
+                                                    className="input"
+                                                    value={editName}
+                                                    onChange={e => setEditName(e.target.value)}
+                                                    placeholder="e.g. CEO"
+                                                />
+                                            </div>
+                                        ) : (
                                             <input
                                                 className="input"
                                                 value={editName}
                                                 onChange={e => setEditName(e.target.value)}
-                                                placeholder="e.g. CEO"
-                                                style={{ fontSize: 13 }}
+                                                placeholder="e.g. Charge Nurse"
                                             />
-                                        </div>
-                                    ) : (
-                                        <input
+                                        )}
+                                    </Field>
+                                </div>
+                                <div className="rl-field--wide">
+                                    <Field label="Description" aside={`${editDesc.length}/${DESC_LIMIT}`}>
+                                        <textarea
                                             className="input"
-                                            value={editName}
-                                            onChange={e => setEditName(e.target.value)}
-                                            placeholder="e.g. Charge Nurse"
-                                            style={{ fontSize: 13 }}
+                                            value={editDesc}
+                                            maxLength={DESC_LIMIT}
+                                            onChange={e => setEditDesc(e.target.value.slice(0, DESC_LIMIT))}
+                                            placeholder="Describe this role..."
+                                        />
+                                    </Field>
+                                </div>
+                                <div className="rl-field--wide">
+                                    <Field label="Workstation or department">
+                                        <CustomSelect
+                                            value={editDept}
+                                            onChange={v => setEditDept(v)}
+                                            options={placeOptions}
+                                            placeholder="-- Select Department --"
+                                        />
+                                    </Field>
+                                </div>
+                            </div>
+
+                            <OptionList title="Sign-in and rules">
+                                {renderSignInRestriction(editRestricted, setEditRestricted, editAllowedUserIds, setEditAllowedUserIds)}
+                                <OptionRow
+                                    icon="priority_high"
+                                    tone="crit"
+                                    title="This role must always be filled"
+                                    text="Someone must be signed in at all times. Makes the role Critical; escalation chains are only for Critical roles."
+                                    on={editMandatory}
+                                    tag={<span className={`sd-tag rl-pri rl-pri--${editMandatory ? 'crit' : 'plain'}`}>{editMandatory ? 'Critical' : 'Standard'}</span>}
+                                    control={<Switch label="This role must always be filled" checked={editMandatory} onChange={setEditMandatory} />}
+                                />
+                                <OptionRow
+                                    icon="swap_horiz"
+                                    tone="info"
+                                    title="Transfer role"
+                                    text="Used for patient transfers, and shown as an external contact."
+                                    on={editIsTransferRole}
+                                    control={(
+                                        <Switch
+                                            label="Transfer role"
+                                            checked={editIsTransferRole}
+                                            onChange={next => {
+                                                editTransferRoleTouchedRef.current = true;
+                                                setEditIsTransferRole(next);
+                                            }}
                                         />
                                     )}
-                                </div>
+                                />
+                            </OptionList>
+                        </>
+                    )}
 
-                                <div style={{ marginBottom: 14 }}>
-                                    <label className="label">Description</label>
-                                    <textarea
-                                        className="input"
-                                        value={editDesc}
-                                        maxLength={DESC_LIMIT}
-                                        onChange={e => setEditDesc(e.target.value.slice(0, DESC_LIMIT))}
-                                        style={{ fontSize: 13, minHeight: 60, resize: 'vertical' }}
-                                        placeholder="Describe this role..."
-                                    />
-                                    <div style={{ marginTop: 6, fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'right' }}>
-                                        {editDesc.length}/{DESC_LIMIT}
-                                    </div>
-                                </div>
-
-                                <div style={{ marginBottom: 14 }}>
-                                    <label className="label">Workstation or department</label>
-                                    <CustomSelect
-                                        value={editDept}
-                                        onChange={v => setEditDept(v)}
-                                        options={placeOptions}
-                                        placeholder="-- Select Department --"
-                                    />
-                                </div>
-
-                                {renderSignInRestriction(editRestricted, setEditRestricted, editAllowedUserIds, setEditAllowedUserIds)}
-
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 'var(--radius-md)', background: editMandatory ? 'rgba(239,68,68,0.06)' : 'var(--surface-2)', border: `1px solid ${editMandatory ? 'rgba(239,68,68,0.25)' : 'var(--border-subtle)'}`, transition: 'all 0.2s' }}>
-                                        <input type="checkbox" className="checkbox" checked={editMandatory} onChange={() => setEditMandatory(!editMandatory)} />
-                                        <div style={{ flex: 1 }}>
-                                            <div style={{ fontSize: 13, fontWeight: 600 }}>This role must always be filled</div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 1 }}>Require at least one person assigned and signed in at all times. Escalation chains are only available for Critical roles.</div>
-                                        </div>
-                                        <span className={`badge ${editMandatory ? 'badge-critical' : 'badge-neutral'}`} style={{ fontSize: 10, flexShrink: 0 }}>
-                                            {editMandatory ? 'Critical' : 'Standard'}
-                                        </span>
-                                    </div>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderRadius: 'var(--radius-md)', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
-                                            <span className="material-icons-round" style={{ fontSize: 18, color: editIsTransferRole ? '#7c3aed' : 'var(--text-muted)', flexShrink: 0 }}>swap_horiz</span>
-                                            <div style={{ minWidth: 0 }}>
-                                                <div style={{ fontSize: 13, fontWeight: 600 }}>Transfer role</div>
-                                                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 1 }}>
-                                                    Marks this role for patient transfer workflows and enables it as an external contact.
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <label className="toggle">
-                                            <input
-                                                type="checkbox"
-                                                checked={editIsTransferRole}
-                                                onChange={() => {
-                                                    editTransferRoleTouchedRef.current = true;
-                                                    setEditIsTransferRole(!editIsTransferRole);
-                                                }}
-                                            />
-                                            <span className="toggle-slider" />
-                                        </label>
-                                    </div>
-                                </div>
-
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                                    <button className="btn btn-secondary btn-sm" onClick={() => setEditingRole(null)}>Cancel</button>
-                                        <>
-                                            <button
-                                                className="btn btn-secondary btn-sm"
-                                                onClick={() => handleSaveEdit(false)}
-                                                disabled={editSaving || !editName.trim()}
-                                            >
-                                                {editSaving ? 'Saving...' : 'Save Changes'}
-                                            </button>
-                                        <button
-                                            className="btn btn-primary btn-sm"
-                                            onClick={() => {
-                                                if (!editMandatory) {
-                                                    showToast('Escalation is only available for Critical roles. Turn on “This role must always be filled” first.', 'info');
-                                                    return;
-                                                }
-                                                const primary = buildRoleName(editPrefix, editName) || editingRole.name;
-                                                setEditEscLevels(prev => ensurePrimaryEscalationLevel(prev, primary));
-                                                setEditStep(2);
-                                            }}
-                                            disabled={!editName.trim()}
-                                        >
-                                                Next: Escalation Settings
-                                                <span className="material-icons-round" style={{ fontSize: 14 }}>arrow_forward</span>
-                                            </button>
-                                        </>
-                                </div>
-                            </>
-                        )}
-
-                        {editStep === 2 && (
-                            <>
-                                {renderEscalationLadder(
-                                    editEscLevels,
-                                    setEditEscLevels,
-                                    buildRoleName(editPrefix, editName) || editingRole?.name,
-                                )}
-
-                                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 20 }}>
-                                    <button className="btn btn-secondary btn-sm" onClick={() => setEditStep(1)}>
-                                        <span className="material-icons-round" style={{ fontSize: 14 }}>arrow_back</span>
-                                        Back
-                                    </button>
-                                    <button className="btn btn-primary btn-sm" onClick={() => handleSaveEdit()} disabled={editSaving || !editName.trim()} style={{ opacity: editSaving ? 0.7 : 1 }}>
-                                        {editSaving ? 'Saving...' : 'Save Changes'}
-                                    </button>
-                                </div>
-                            </>
-                        )}
-                    </div>
-                </div>
+                    {editStep === 2 && renderEscalationLadder(
+                        editEscLevels,
+                        setEditEscLevels,
+                        buildRoleName(editPrefix, editName) || editingRole?.name,
+                    )}
+                </RoleDialog>
             )}
 
-            {/* Confirm Delete Modal */}
+            {/* Remove a role */}
             {confirmDelete && (
-                <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.4)' }} onClick={() => setConfirmDelete(null)}>
-                    <div className="fade-in card" style={{ width: 400, padding: '24px 28px', boxShadow: '0 8px 32px rgba(0,0,0,0.18)' }} onClick={e => e.stopPropagation()}>
-                        <h3 style={{ fontSize: 16, marginBottom: 8 }}>Remove Role</h3>
-                        <p style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 20, lineHeight: 1.5 }}>
-                            Are you sure you want to remove <strong style={{ color: 'var(--text-primary)' }}>{confirmDelete.name}</strong>? This action cannot be undone.
-                        </p>
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <RoleDialog
+                    icon="delete_outline"
+                    tone="danger"
+                    width={440}
+                    title="Remove role"
+                    subtitle={confirmDelete.name}
+                    onClose={() => setConfirmDelete(null)}
+                    footer={(
+                        <>
+                            <span className="rl-dialog__spacer" />
                             <button className="btn btn-secondary btn-sm" onClick={() => setConfirmDelete(null)}>Cancel</button>
-                            <button className="btn btn-danger btn-sm" onClick={() => handleRemoveRole(confirmDelete)}>Remove</button>
-                        </div>
-                    </div>
-                </div>
+                            <button className="btn btn-danger btn-sm" onClick={() => handleRemoveRole(confirmDelete)}>
+                                <Icon name="delete_outline" size={15} />
+                                Remove
+                            </button>
+                        </>
+                    )}
+                >
+                    <p className="rl-dialog__lead">
+                        Remove <strong>{confirmDelete.name}</strong>? This can’t be undone.
+                    </p>
+                </RoleDialog>
             )}
 
-            <div className="app-main" style={{ height: '100vh', maxHeight: '100vh', overflow: 'hidden' }}>
-                <TopBar
-                    title="Roles"
-                    subtitle="Role Management"
-                    search={{ placeholder: 'Search roles...', value: search, onChange: setSearch }}
-                    actions={
-                        <button className="btn btn-primary btn-sm" onClick={() => { if (showAddForm) resetAddForm(); else { setShowAddForm(true); setAddStep(2); setNewEscLevels([]); } }}>
-                            <span className="material-icons-round" style={{ fontSize: 14 }}>{showAddForm ? 'close' : 'add'}</span>
-                            {showAddForm ? 'Cancel' : 'Add Role'}
-                        </button>
-                    }
-                />
-
-                <main
-                    style={{
-                        flex: 1,
-                        minWidth: 0,
-                        minHeight: 0,
-                        overflow: 'hidden',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        padding: '24px 28px',
-                        background: 'var(--bg-900)',
-                    }}
+            {/* Add a role: the details, then its escalation chain */}
+            {showAddForm && (
+                <RoleDialog
+                    icon="badge"
+                    title="New role"
+                    subtitle={addStep === 3 && pendingNewRole ? `${pendingNewRole.name} is created. Now set its escalation chain.` : 'A single role with its own settings.'}
+                    step={addStep === 3 ? 2 : 1}
+                    onClose={resetAddForm}
+                    footer={addStep === 3 ? (
+                        <>
+                            <button className="btn btn-secondary btn-sm" onClick={() => setAddStep(2)} disabled={addRoleSaving}>
+                                <Icon name="arrow_back" size={15} />
+                                Back
+                            </button>
+                            <span className="rl-dialog__spacer" />
+                            <button
+                                className="btn btn-primary btn-sm"
+                                onClick={() => { void handleSaveNewRoleEscalation(); }}
+                                disabled={!newRoleName.trim() || addRoleSaving}
+                            >
+                                <Icon name="check" size={15} />
+                                {addRoleSaving ? 'Saving…' : 'Save escalation'}
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <button className="btn btn-secondary btn-sm" onClick={resetAddForm}>Cancel</button>
+                            <span className="rl-dialog__spacer" />
+                            {newNeedsStaff && <span className="rl-dialog__need"><Icon name="error_outline" size={14} />Choose who can sign in</span>}
+                            <button
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => { void handleAddRoleWithoutEscalation(); }}
+                                disabled={!newRoleName.trim() || addRoleSaving || newNeedsStaff}
+                                title="Create the role without an escalation chain"
+                            >
+                                {addRoleSaving ? 'Creating…' : 'Create without escalation'}
+                            </button>
+                            <button
+                                className="btn btn-primary btn-sm"
+                                onClick={() => { void handleCreateRoleForEscalation(); }}
+                                disabled={!newRoleName.trim() || addRoleSaving || newNeedsStaff}
+                            >
+                                {addRoleSaving ? 'Creating…' : 'Next: Escalation'}
+                                <Icon name="arrow_forward" size={15} />
+                            </button>
+                        </>
+                    )}
                 >
-
-                    {/* Add Role Multi-Step Form */}
-                    {showAddForm && (
-                        <div className="fade-in card" style={{ marginBottom: 18, padding: '22px 24px', flexShrink: 0, maxHeight: '45vh', overflowY: 'auto' }}>
-                            <h4 style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>Create New Role</h4>
-
                             {/* Step 0: Template Selection */}
                             {false && addStep === 0 && (
                                 <>
@@ -2500,763 +2428,154 @@ export default function RolesBuilderAssignment() {
                                 );
                             })()}
 
-                            {/* Step 2: Custom Role — Basic Info */}
-                            {addStep === 2 && (
-                                <>
-                                    <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, marginBottom: 16 }}>Create a single custom role with its own settings.</p>
-
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
-                                        <div>
-                                            <label className="label">Role Name</label>
-                                            <input
-                                                className="input"
-                                                value={newRoleName}
-                                                onChange={e => setNewRoleName(e.target.value)}
-                                                style={{ fontSize: 13 }}
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="label">Workstation or department</label>
-                                            <CustomSelect
-                                                value={newRoleDept}
-                                                onChange={v => setNewRoleDept(v)}
-                                                options={placeOptions}
-                                                placeholder="-- Select --"
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div style={{ marginBottom: 14 }}>
-                                        <label className="label">Description</label>
+                    {addStep === 2 && (
+                        <>
+                            <div className="rl-fields">
+                                <Field label="Role name">
+                                    <input
+                                        className="input"
+                                        value={newRoleName}
+                                        onChange={e => setNewRoleName(e.target.value)}
+                                        placeholder="e.g. Charge Nurse"
+                                    />
+                                </Field>
+                                <Field label="Workstation or department">
+                                    <CustomSelect
+                                        value={newRoleDept}
+                                        onChange={v => setNewRoleDept(v)}
+                                        options={placeOptions}
+                                        placeholder="-- Select --"
+                                    />
+                                </Field>
+                                <div className="rl-field--wide">
+                                    <Field label="Description" aside={`${newRoleDesc.length}/${DESC_LIMIT}`}>
                                         <textarea
                                             className="input"
                                             value={newRoleDesc}
                                             maxLength={DESC_LIMIT}
                                             onChange={e => setNewRoleDesc(e.target.value.slice(0, DESC_LIMIT))}
-                                            style={{ fontSize: 13, minHeight: 60, resize: 'vertical' }}
                                             placeholder="Describe this role..."
                                         />
-                                        <div style={{ marginTop: 6, fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'right' }}>
-                                            {newRoleDesc.length}/{DESC_LIMIT}
-                                        </div>
-                                    </div>
+                                    </Field>
+                                </div>
+                            </div>
 
-                                    {renderSignInRestriction(newRestricted, setNewRestricted, newAllowedUserIds, setNewAllowedUserIds)}
-
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 'var(--radius-md)', background: newRoleExternalMessaging || newRoleIsTransferRole ? 'rgba(14,165,233,0.06)' : 'var(--surface-2)', border: `1px solid ${newRoleExternalMessaging || newRoleIsTransferRole ? 'rgba(14,165,233,0.22)' : 'var(--border-subtle)'}`, marginBottom: 14, transition: 'all 0.2s' }}>
-                                        <input
-                                            type="checkbox"
-                                            className="checkbox"
+                            <OptionList title="Sign-in and rules">
+                                {renderSignInRestriction(newRestricted, setNewRestricted, newAllowedUserIds, setNewAllowedUserIds)}
+                                <OptionRow
+                                    icon="priority_high"
+                                    tone="crit"
+                                    title="This role must always be filled"
+                                    text="Someone must be signed in at all times. Makes the role Critical; escalation chains are only for Critical roles."
+                                    on={newRoleMandatory}
+                                    tag={<span className={`sd-tag rl-pri rl-pri--${newRoleMandatory ? 'crit' : 'plain'}`}>{newRoleMandatory ? 'Critical' : 'Standard'}</span>}
+                                    control={<Switch label="This role must always be filled" checked={newRoleMandatory} onChange={setNewRoleMandatory} />}
+                                />
+                                <OptionRow
+                                    icon="forum"
+                                    tone="info"
+                                    title="External communication"
+                                    text={newRoleIsTransferRole
+                                        ? 'On for transfer roles, so the contact appears in Explore.'
+                                        : 'Other facilities can message this role, when your facility has external communication on.'}
+                                    on={newRoleExternalMessaging || newRoleIsTransferRole}
+                                    control={(
+                                        <Switch
+                                            label="External communication"
                                             checked={newRoleExternalMessaging || newRoleIsTransferRole}
                                             disabled={newRoleIsTransferRole}
-                                            onChange={() => {
-                                                if (newRoleIsTransferRole) {
-                                                    showToast('Transfer roles stay external contacts. Turn off Transfer role to disable external communication.', 'info');
-                                                    return;
-                                                }
-                                                setNewRoleExternalMessaging(!newRoleExternalMessaging);
-                                            }}
+                                            onChange={setNewRoleExternalMessaging}
                                         />
-                                        <span className="material-icons-round" style={{ fontSize: 18, color: newRoleExternalMessaging || newRoleIsTransferRole ? '#0ea5e9' : 'var(--text-muted)', flexShrink: 0 }}>forum</span>
-                                        <div style={{ flex: 1 }}>
-                                            <div style={{ fontSize: 13, fontWeight: 600 }}>External communication</div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 1 }}>
-                                                {newRoleIsTransferRole
-                                                    ? 'Required for transfer roles so the contact appears in Explore.'
-                                                    : 'Allow cross-facility messaging for this role when your facility has external communication enabled.'}
-                                            </div>
-                                        </div>
-                                        <span className={`badge ${newRoleExternalMessaging || newRoleIsTransferRole ? 'badge-info' : 'badge-neutral'}`} style={{ fontSize: 10, flexShrink: 0 }}>
-                                            {newRoleExternalMessaging || newRoleIsTransferRole ? 'On' : 'Off'}
-                                        </span>
-                                    </div>
-
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 'var(--radius-md)', background: newRoleIsTransferRole ? 'rgba(124,58,237,0.06)' : 'var(--surface-2)', border: `1px solid ${newRoleIsTransferRole ? 'rgba(124,58,237,0.22)' : 'var(--border-subtle)'}`, marginBottom: 14, transition: 'all 0.2s' }}>
-                                        <input
-                                            type="checkbox"
-                                            className="checkbox"
+                                    )}
+                                />
+                                <OptionRow
+                                    icon="swap_horiz"
+                                    tone="info"
+                                    title="Transfer role"
+                                    text="Used for patient transfers, and shown as an external contact."
+                                    on={newRoleIsTransferRole}
+                                    control={(
+                                        <Switch
+                                            label="Transfer role"
                                             checked={newRoleIsTransferRole}
-                                            onChange={() => {
-                                                const next = !newRoleIsTransferRole;
+                                            onChange={next => {
                                                 setNewRoleIsTransferRole(next);
                                                 if (next) setNewRoleExternalMessaging(true);
                                             }}
                                         />
-                                        <span className="material-icons-round" style={{ fontSize: 18, color: newRoleIsTransferRole ? '#7c3aed' : 'var(--text-muted)', flexShrink: 0 }}>swap_horiz</span>
-                                        <div style={{ flex: 1 }}>
-                                            <div style={{ fontSize: 13, fontWeight: 600 }}>Transfer role</div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 1 }}>
-                                                Marks this role for patient transfer workflows and enables it as an external contact.
-                                            </div>
-                                        </div>
-                                        <span className={`badge ${newRoleIsTransferRole ? 'badge-info' : 'badge-neutral'}`} style={{ fontSize: 10, flexShrink: 0 }}>
-                                            {newRoleIsTransferRole ? 'Yes' : 'No'}
-                                        </span>
-                                    </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 'var(--radius-md)', background: newRoleMandatory ? 'rgba(239,68,68,0.06)' : 'var(--surface-2)', border: `1px solid ${newRoleMandatory ? 'rgba(239,68,68,0.25)' : 'var(--border-subtle)'}`, marginBottom: 18, transition: 'all 0.2s' }}>
-                                        <input type="checkbox" className="checkbox" checked={newRoleMandatory} onChange={() => setNewRoleMandatory(!newRoleMandatory)} />
-                                        <div style={{ flex: 1 }}>
-                                            <div style={{ fontSize: 13, fontWeight: 600 }}>This role must always be filled</div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 1 }}>Marking as mandatory sets priority to Critical. Escalation chains are only available for Critical roles.</div>
-                                        </div>
-                                        <span className={`badge ${newRoleMandatory ? 'badge-critical' : 'badge-neutral'}`} style={{ fontSize: 10, flexShrink: 0 }}>
-                                            {newRoleMandatory ? 'Critical' : 'Standard'}
-                                        </span>
-                                    </div>
-
-                                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                                        <button className="btn btn-secondary btn-sm" onClick={resetAddForm}>
-                                            <span className="material-icons-round" style={{ fontSize: 14 }}>arrow_back</span>
-                                            Cancel
-                                        </button>
-                                            <div style={{ display: 'flex', gap: 8 }}>
-                                                <button
-                                                    className="btn btn-secondary btn-sm"
-                                                    onClick={() => { void handleAddRoleWithoutEscalation(); }}
-                                                    disabled={!newRoleName.trim() || addRoleSaving}
-                                                >
-                                                    <span className="material-icons-round" style={{ fontSize: 14 }}>skip_next</span>
-                                                    {addRoleSaving ? 'Creating…' : 'Skip Escalation'}
-                                                </button>
-                                            <button
-                                                className="btn btn-primary btn-sm"
-                                                onClick={() => { void handleCreateRoleForEscalation(); }}
-                                                disabled={!newRoleName.trim() || addRoleSaving}
-                                            >
-                                                    {addRoleSaving ? 'Creating…' : 'Next: Escalation Settings'}
-                                                    <span className="material-icons-round" style={{ fontSize: 14 }}>arrow_forward</span>
-                                                </button>
-                                            </div>
-                                    </div>
-                                </>
-                            )}
-
-                            {/* Step 3: Custom Role — Escalation Settings */}
-                            {addStep === 3 && (
-                                <>
-                                    {pendingNewRole ? (
-                                        <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 0, marginBottom: 12 }}>
-                                            Role <strong>{pendingNewRole.name}</strong> is created. Save escalation settings below (PUT policy + steps only).
-                                        </p>
-                                    ) : null}
-                                    {renderEscalationLadder(newEscLevels, setNewEscLevels, buildRoleName('', newRoleName))}
-
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 20 }}>
-                                        <button className="btn btn-secondary btn-sm" onClick={() => setAddStep(2)} disabled={addRoleSaving}>
-                                            <span className="material-icons-round" style={{ fontSize: 14 }}>arrow_back</span>
-                                            Back
-                                        </button>
-                                        <button
-                                            className="btn btn-primary btn-sm"
-                                            onClick={() => { void handleSaveNewRoleEscalation(); }}
-                                            disabled={!newRoleName.trim() || addRoleSaving}
-                                        >
-                                            <span className="material-icons-round" style={{ fontSize: 14 }}>check</span>
-                                            {addRoleSaving ? 'Saving…' : 'Save Escalation'}
-                                        </button>
-                                    </div>
-                                </>
-                            )}
-                        </div>
+                                    )}
+                                />
+                            </OptionList>
+                        </>
                     )}
 
-                    <div
-                        style={{
-                            display: 'grid',
-                            gridTemplateColumns: selectedRole ? 'minmax(0, 1fr) minmax(300px, 340px)' : '1fr',
-                            gap: 20,
-                            alignItems: 'stretch',
-                            width: '100%',
-                            minWidth: 0,
-                            flex: 1,
-                            minHeight: 0,
-                        }}
-                    >
-                        {/* Roles Table — scrolls independently of the detail panel */}
-                        <div
-                            className="card"
-                            style={{
-                                padding: 0,
-                                minWidth: 0,
-                                maxWidth: '100%',
-                                minHeight: 0,
-                                height: '100%',
-                                overflow: 'hidden',
-                                display: 'flex',
-                                flexDirection: 'column',
-                            }}
-                        >
-                            <div
-                                style={{
-                                    flex: '1 1 auto',
-                                    overflowX: 'auto',
-                                    overflowY: 'auto',
-                                    WebkitOverflowScrolling: 'touch',
-                                    width: '100%',
-                                    maxWidth: '100%',
-                                    minWidth: 0,
-                                    minHeight: 0,
-                                }}
-                            >
-                            <table style={{ width: 'max-content', minWidth: '100%', borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'auto' }}>
-                                <thead>
-                                    <tr>
-                                        <th
-                                            style={{
-                                                padding: '12px 16px',
-                                                textAlign: 'left',
-                                                fontSize: 11,
-                                                fontWeight: 600,
-                                                color: 'var(--text-muted)',
-                                                textTransform: 'uppercase',
-                                                letterSpacing: '0.05em',
-                                                whiteSpace: 'nowrap',
-                                                position: 'sticky',
-                                                left: 0,
-                                                zIndex: 5,
-                                                background: '#ffffff',
-                                                boxShadow: '4px 0 10px -4px rgba(15, 23, 42, 0.12)',
-                                                borderBottom: '1px solid var(--border-default)',
-                                            }}
-                                        >
-                                            Role Name
-                                        </th>
-                                        <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap', background: '#ffffff', borderBottom: '1px solid var(--border-default)' }}>Department</th>
-                                        <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap', background: '#ffffff', borderBottom: '1px solid var(--border-default)' }}>Priority</th>
-                                        <th style={{ padding: '12px 16px', textAlign: 'center', fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap', background: '#ffffff', borderBottom: '1px solid var(--border-default)' }}>Escalation</th>
-                                        <th style={{ padding: '12px 16px', textAlign: 'right', fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', whiteSpace: 'nowrap', background: '#ffffff', borderBottom: '1px solid var(--border-default)' }}>Actions</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {filteredRoles.length === 0 ? (
-                                        <tr>
-                                            <td colSpan={5} style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
-                                                {search ? 'No roles match your search.' : 'No roles configured yet. Click "Add Role" to get started.'}
-                                            </td>
-                                        </tr>
-                                    ) : (
-                                        visibleRoles.map(role => {
-                                            const activeRules = (role.escalation_routing || []).filter(r => r.enabled).length;
-                                            const totalRules = (role.escalation_routing || []).length;
-                                            const associatedChains = chainsByRole.get(role.name.toLowerCase()) || [];
-                                            const chainCount = associatedChains.length;
-                                            const isChainExpanded = expandedChainRoleId === role.id;
-                                            return (
-                                                <tr
-                                                    key={role.id}
-                                                    onClick={() => { setSelectedId(role.id); setShowOtherChains(false); setShowSignIn(false); setSignInUserId(null); }}
-                                                    style={{ cursor: 'pointer' }}
-                                                >
-                                                    <td
-                                                        style={{
-                                                            padding: '12px 16px',
-                                                            position: 'sticky',
-                                                            left: 0,
-                                                            zIndex: 2,
-                                                            whiteSpace: 'nowrap',
-                                                            verticalAlign: 'middle',
-                                                            background: selectedId === role.id ? '#edf1f7' : '#ffffff',
-                                                            boxShadow: '4px 0 10px -4px rgba(15, 23, 42, 0.1)',
-                                                            borderBottom: '1px solid var(--border-subtle)',
-                                                        }}
-                                                    >
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap' }}>
-                                                            <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>{role.name}</div>
-                                                            {!role.enabled && <span className="badge badge-neutral" style={{ fontSize: 9 }}>Disabled</span>}
-                                                            {chainCount > 1 && (
-                                                                <button
-                                                                    onClick={e => { e.stopPropagation(); setExpandedChainRoleId(isChainExpanded ? null : role.id); }}
-                                                                    style={{
-                                                                        display: 'inline-flex', alignItems: 'center', gap: 4,
-                                                                        background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.2)',
-                                                                        borderRadius: 10, padding: '2px 8px', cursor: 'pointer',
-                                                                        fontSize: 10, fontWeight: 600, color: 'var(--helix-primary)',
-                                                                        transition: 'all 0.15s',
-                                                                    }}
-                                                                    title={`Used in ${chainCount} escalation chains`}
-                                                                >
-                                                                    <span className="material-icons-round" style={{ fontSize: 12 }}>device_hub</span>
-                                                                    {chainCount} Chains
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                        {isChainExpanded && chainCount > 1 && (
-                                                            <div
-                                                                onClick={e => e.stopPropagation()}
-                                                                style={{
-                                                                    position: 'absolute', top: '100%', left: 16, zIndex: 30,
-                                                                    background: 'var(--surface-card)', border: '1px solid var(--border-default)',
-                                                                    borderRadius: 'var(--radius-md)', boxShadow: '0 4px 16px rgba(0,0,0,0.10)',
-                                                                    padding: '8px 0', minWidth: 220, marginTop: 2,
-                                                                }}
-                                                            >
-                                                                <div style={{ padding: '4px 12px 6px', fontSize: 10, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                                                                    Escalation Chains ({chainCount})
-                                                                </div>
-                                                                {associatedChains.map((chain, ci) => {
-                                                                    const isSelf = chain.sourceId === role.id;
-                                                                    return (
-                                                                        <button
-                                                                            key={ci}
-                                                                            onClick={e => {
-                                                                                e.stopPropagation();
-                                                                                setExpandedChainRoleId(null);
-                                                                                setShowOtherChains(false);
-                                                                                setSelectedId(chain.sourceId);
-                                                                            }}
-                                                                            style={{
-                                                                                display: 'flex', alignItems: 'center', gap: 8,
-                                                                                width: '100%', textAlign: 'left', padding: '7px 12px',
-                                                                                background: 'transparent', border: 'none', cursor: 'pointer',
-                                                                                fontSize: 12, color: 'var(--text-primary)', transition: 'background 0.1s',
-                                                                            }}
-                                                                            onMouseEnter={e => { e.currentTarget.style.background = 'var(--surface-2)'; }}
-                                                                            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
-                                                                        >
-                                                                            <span className="material-icons-round" style={{ fontSize: 14, color: 'var(--text-muted)' }}>
-                                                                                {isSelf ? 'radio_button_checked' : 'arrow_forward'}
-                                                                            </span>
-                                                                            <span style={{ flex: 1, fontWeight: isSelf ? 600 : 400 }}>
-                                                                                {chain.source} chain
-                                                                            </span>
-                                                                            {isSelf && <span style={{ fontSize: 9, color: 'var(--text-muted)', fontWeight: 500 }}>Current</span>}
-                                                                        </button>
-                                                                    );
-                                                                })}
-                                                            </div>
-                                                        )}
-                                                    </td>
-                                                    <td style={{ padding: '12px 16px', whiteSpace: 'nowrap', verticalAlign: 'middle', background: selectedId === role.id ? '#edf1f7' : '#ffffff', borderBottom: '1px solid var(--border-subtle)' }}>
-                                                        <span style={{ fontSize: 13, color: role.department ? 'var(--text-secondary)' : 'var(--text-disabled)', whiteSpace: 'nowrap' }}>
-                                                            {role.department || 'Unassigned'}
-                                                        </span>
-                                                    </td>
-                                                    <td style={{ padding: '12px 16px', whiteSpace: 'nowrap', verticalAlign: 'middle', background: selectedId === role.id ? '#edf1f7' : '#ffffff', borderBottom: '1px solid var(--border-subtle)' }}>
-                                                        <span className={`badge ${role.priority === 'Critical' ? 'badge-critical' : role.priority === 'High' ? 'badge-warning' : 'badge-neutral'}`} style={{ fontSize: 10 }}>
-                                                            {role.priority || 'Standard'}
-                                                        </span>
-                                                    </td>
-                                                    <td style={{ padding: '12px 16px', textAlign: 'center', whiteSpace: 'nowrap', verticalAlign: 'middle', background: selectedId === role.id ? '#edf1f7' : '#ffffff', borderBottom: '1px solid var(--border-subtle)' }}>
-                                                        {role.priority === 'Critical' ? (
-                                                            role.escalation_levels?.length > 0 ? (
-                                                                <span className="badge badge-info" style={{ fontSize: 10 }}>
-                                                                    {role.escalation_levels.length} steps
-                                                                </span>
-                                                            ) : (
-                                                                <span style={{ fontSize: 11, color: 'var(--text-disabled)' }}>No policy</span>
-                                                            )
-                                                        ) : (
-                                                            <span style={{ fontSize: 11, color: 'var(--text-disabled)' }}>N/A</span>
-                                                        )}
-                                                    </td>
-                                                    <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap', verticalAlign: 'middle', background: selectedId === role.id ? '#edf1f7' : '#ffffff', borderBottom: '1px solid var(--border-subtle)' }}>
-                                                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'nowrap' }}>
-                                                            <button className="btn btn-secondary btn-xs" onClick={e => { e.stopPropagation(); openEditModal(role); }}>
-                                                                <span className="material-icons-round" style={{ fontSize: 13 }}>edit</span>
-                                                            </button>
-                                                            <button className="btn btn-danger btn-xs" onClick={e => { e.stopPropagation(); setConfirmDelete(role); }}>
-                                                                <span className="material-icons-round" style={{ fontSize: 13 }}>delete</span>
-                                                            </button>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })
-                                    )}
-                                </tbody>
-                            </table>
-                            </div>
-                            {filteredRoles.length > 0 && (
-                                <div style={{ padding: '10px 16px', borderTop: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', flexShrink: 0 }}>
-                                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                                        Showing {rolesPageStart + 1}–{rolesPageStart + visibleRoles.length} of {filteredRoles.length} roles
-                                        {filteredRoles.length !== roles.length && ` (filtered from ${roles.length})`}
-                                    </div>
-                                    {rolesPageCount > 1 && (
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                            <button
-                                                className="btn btn-secondary btn-xs"
-                                                onClick={() => setRolesPage(Math.max(currentRolesPage - 1, 1))}
-                                                disabled={currentRolesPage <= 1}
-                                            >
-                                                Previous
-                                            </button>
-                                            <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                                                Page {currentRolesPage} of {rolesPageCount}
-                                            </span>
-                                            <button
-                                                className="btn btn-secondary btn-xs"
-                                                onClick={() => setRolesPage(Math.min(currentRolesPage + 1, rolesPageCount))}
-                                                disabled={currentRolesPage >= rolesPageCount}
-                                            >
-                                                Next
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-                        </div>
+                    {addStep === 3 && renderEscalationLadder(newEscLevels, setNewEscLevels, buildRoleName('', newRoleName))}
+                </RoleDialog>
+            )}
 
-                        {/* Detail Panel — always visible; scrolls independently of the roles list */}
+            <div className="app-main" style={{ height: '100vh', maxHeight: '100vh', overflow: 'hidden' }}>
+                <TopBar
+                    title="Roles"
+                    subtitle="Role Management"
+                    search={{ placeholder: 'Search roles...', value: search, onChange: setSearch }}
+                    actions={
+                        <button className="btn btn-primary btn-sm" onClick={() => { ensureStaff(); setShowAddForm(true); setAddStep(2); setNewEscLevels([]); }}>
+                            <span className="material-icons-round" style={{ fontSize: 14 }}>add</span>
+                            Add Role
+                        </button>
+                    }
+                />
+
+                <main className="rl-main">
+
+                    {/* How many roles are covered, and the ones that need attention; each tile filters the list. */}
+                    <div className="rl-top">
+                        <RolesSummary stats={stats} filter={roleFilter} onFilter={setRoleFilter} />
+                    </div>
+
+                    <div className={`rl-cols${selectedRole ? '' : ' rl-cols--solo'}`}>
+                        {/* Roles — scrolls independently of the detail panel */}
+                        <RolesList
+                            roles={visibleRoles}
+                            shownFrom={rolesPageStart}
+                            matching={filteredRoles.length}
+                            total={roles.length}
+                            selectedId={selectedId}
+                            people={peopleById}
+                            chainCount={role => (chainsByRole.get(role.name.toLowerCase()) || []).length}
+                            filter={roleFilter}
+                            counts={{ vacant: stats.vacant.length, noPolicy: stats.noPolicy.length }}
+                            searching={search.trim() !== ''}
+                            onFilter={setRoleFilter}
+                            onSelect={role => { ensureStaff(); setSelectedId(role.id); setShowOtherChains(false); }}
+                            onEdit={role => { ensureStaff(); openEditModal(role); }}
+                            onDelete={setConfirmDelete}
+                            onShowChains={role => { setSelectedId(role.id); setShowOtherChains(true); }}
+                            page={currentRolesPage}
+                            pageCount={rolesPageCount}
+                            onPage={setRolesPage}
+                        />
+
+                        {/* Detail panel — scrolls independently of the roles list */}
                         {selectedRole && (
-                            <div
-                                ref={detailPanelRef}
-                                style={{
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: 16,
-                                    minWidth: 0,
-                                    minHeight: 0,
-                                    height: '100%',
-                                    overflowY: 'auto',
-                                    WebkitOverflowScrolling: 'touch',
-                                }}
-                            >
-                                {/* Role Header */}
-                                <div className="card" style={{ padding: '18px 20px' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 14 }}>
-                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                                <h3 style={{ fontSize: 16, fontWeight: 700, wordBreak: 'break-word', margin: 0 }}>{selectedRole.name}</h3>
-                                                {(chainsByRole.get(selectedRole.name.toLowerCase()) || []).length > 1 && (
-                                                    <span style={{
-                                                        display: 'inline-flex', alignItems: 'center', gap: 3,
-                                                        background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.2)',
-                                                        borderRadius: 10, padding: '1px 7px',
-                                                        fontSize: 10, fontWeight: 600, color: 'var(--helix-primary)',
-                                                    }}>
-                                                        <span className="material-icons-round" style={{ fontSize: 11 }}>device_hub</span>
-                                                        {(chainsByRole.get(selectedRole.name.toLowerCase()) || []).length} Chains
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>{selectedRole.department || 'No department'}</p>
-                                            {selectedRole.description && (
-                                                <p style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 6, lineHeight: 1.4 }}>{selectedRole.description}</p>
-                                            )}
-                                        </div>
-                                        <button className="btn btn-primary btn-xs" style={{ flexShrink: 0 }} onClick={() => openEditModal(selectedRole)}>
-                                            <span className="material-icons-round" style={{ fontSize: 13 }}>edit</span>Edit
-                                        </button>
-                                    </div>
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                                        <span className={`badge ${selectedRole.priority === 'Critical' ? 'badge-critical' : selectedRole.priority === 'High' ? 'badge-warning' : 'badge-neutral'}`}>{selectedRole.priority || 'Standard'}</span>
-                                        <span className={`badge ${selectedRole.enabled ? 'badge-success' : 'badge-neutral'}`}>{selectedRole.enabled ? 'Active' : 'Disabled'}</span>
-                                        {selectedRole.mandatory && <span className="badge badge-info">Mandatory</span>}
-                                        {(selectedRole.sign_in_restricted || (selectedRole.sign_in_allowed_user_ids || []).length > 0) && <span className="badge badge-warning">Restricted Sign-in</span>}
-                                    </div>
-                                </div>
-
-                                {/* Configuration Summary */}
-                                <div className="card" style={{ padding: '16px 20px' }}>
-                                    <h4 style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 12 }}>Configuration</h4>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                        {[
-                                            { label: 'Priority', value: selectedRole.priority || 'Standard', icon: 'flag' },
-                                            { label: 'Status', value: selectedRole.enabled ? 'Active' : 'Disabled', icon: selectedRole.enabled ? 'check_circle' : 'cancel' },
-                                            { label: 'Mandatory', value: selectedRole.mandatory ? 'Required' : 'Optional', icon: selectedRole.mandatory ? 'verified' : 'remove_circle_outline' },
-                                            { label: 'Sign-in', value: (selectedRole.sign_in_restricted || (selectedRole.sign_in_allowed_user_ids || []).length > 0) ? 'Restricted' : 'Open', icon: 'security' },
-                                            {
-                                                label: 'External comm',
-                                                value: !facilityExternalEnabled
-                                                    ? 'Disabled'
-                                                    : selectedRole.external_messaging ? 'Enabled' : 'Disabled',
-                                                icon: 'forum',
-                                            },
-                                            {
-                                                label: 'Transfer',
-                                                value: selectedRole.is_transfer_role ? 'Yes' : 'No',
-                                                icon: 'swap_horiz',
-                                            },
-                                        ].map(row => (
-                                            <div key={row.label} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                                <span className="material-icons-round" style={{ fontSize: 16, color: 'var(--text-muted)', width: 20 }}>{row.icon}</span>
-                                                <span style={{ fontSize: 12, color: 'var(--text-muted)', width: 80 }}>{row.label}</span>
-                                                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>{row.value}</span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-
-                                {/* Sign-in Assignment Summary */}
-                                <div className="card" style={{ padding: '16px 20px' }}>
-                                    <h4 style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 12 }}>Sign-in Assignment</h4>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-                                            <span className="material-icons-round" style={{ fontSize: 16, color: 'var(--text-muted)', width: 20 }}>person_pin</span>
-                                            <div style={{ minWidth: 0 }}>
-                                                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Currently signed in</div>
-                                                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginTop: 1 }}>
-                                                    {(() => {
-                                                        const su = selectedRole.signed_in_user;
-                                                        if (su) {
-                                                            const full = (su.name || `${su.first_name || ''} ${su.last_name || ''}`.trim() || '').trim();
-                                                            return full || su.email || su.id || '—';
-                                                        }
-                                                        if (selectedRole.signed_in_by) {
-                                                            const matched = staffOptions.find(s => s.id === selectedRole.signed_in_by);
-                                                            return matched ? staffNameOnly(matched.label) : selectedRole.signed_in_by;
-                                                        }
-                                                        return 'No one signed in';
-                                                    })()}
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-                                            <span className="material-icons-round" style={{ fontSize: 16, color: 'var(--text-muted)', width: 20 }}>verified_user</span>
-                                            <div style={{ minWidth: 0 }}>
-                                                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Allowed staff</div>
-                                                {(selectedRole.sign_in_allowed_user_ids || []).length > 0 ? (
-                                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-                                                        {(selectedRole.sign_in_allowed_user_ids || []).map(uid => {
-                                                            const matched = staffOptions.find(s => s.id === uid);
-                                                            return (
-                                                                <span key={uid} className="badge badge-info">
-                                                                    {matched ? staffNameOnly(matched.label) : uid}
-                                                                </span>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                ) : (
-                                                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginTop: 1 }}>
-                                                        {(selectedRole.sign_in_restricted || false) ? 'No staff assigned' : 'Open to eligible staff'
-                                                        }
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* Sign In Staff Action */}
-                                <div className="card" style={{ padding: '16px 20px' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: showSignIn ? 12 : 0 }}>
-                                        <h4 style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 }}>Sign In Staff</h4>
-                                        <button
-                                            className={`btn ${showSignIn ? 'btn-secondary' : 'btn-primary'} btn-xs`}
-                                            onClick={() => { setShowSignIn(!showSignIn); setSignInUserId(null); }}
-                                        >
-                                            <span className="material-icons-round" style={{ fontSize: 13 }}>{showSignIn ? 'close' : 'login'}</span>
-                                            {showSignIn ? 'Cancel' : 'Sign In'}
-                                        </button>
-                                    </div>
-                                    {showSignIn && (
-                                        <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                                                Select a staff member to sign into this role. If someone is already signed in, they will be replaced.
-                                            </div>
-                                            <CustomSelect
-                                                value={signInUserId || ''}
-                                                onChange={v => setSignInUserId(v || null)}
-                                                options={(() => {
-                                                    const allowed = selectedRole.sign_in_allowed_user_ids || [];
-                                                    const isRestricted = selectedRole.sign_in_restricted || allowed.length > 0;
-                                                    const filtered = isRestricted ? staffOptions.filter(s => allowed.includes(s.id)) : staffOptions;
-                                                    return filtered.map(s => ({ label: s.label, value: s.id }));
-                                                })()}
-                                                placeholder={(() => {
-                                                    const allowed = selectedRole.sign_in_allowed_user_ids || [];
-                                                    const isRestricted = selectedRole.sign_in_restricted || allowed.length > 0;
-                                                    if (isRestricted && allowed.length === 0) return '-- No allowed staff configured --';
-                                                    return '-- Select staff member --';
-                                                })()}
-                                            />
-                                            {signInUserId && (() => {
-                                                const staff = staffOptions.find(s => s.id === signInUserId);
-                                                return (
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 'var(--radius-md)', background: 'var(--surface-2)', border: '1px solid var(--helix-primary)' }}>
-                                                        <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--helix-primary)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>
-                                                            {staffNameOnly(staff?.label || '').split(' ').map(n => n[0]).join('').slice(0, 2)}
-                                                        </div>
-                                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                                            <div style={{ fontSize: 12.5, fontWeight: 600 }}>{staffNameOnly(staff?.label || signInUserId)}</div>
-                                                        </div>
-                                                        <button
-                                                            className="btn btn-primary btn-xs"
-                                                            disabled={signInLoading}
-                                                            onClick={async () => {
-                                                                setSignInLoading(true);
-                                                                try {
-                                                                    const res = await fetch(`/api/proxy/roles/${selectedRole.id}/sign-in-user`, {
-                                                                        method: 'POST',
-                                                                        headers: { 'Content-Type': 'application/json' },
-                                                                        body: JSON.stringify({ user_id: signInUserId }),
-                                                                    });
-                                                                    if (!res.ok) {
-                                                                        showToast('Failed to sign in staff', 'error');
-                                                                        setSignInLoading(false);
-                                                                        return;
-                                                                    }
-                                                                    const updated = await res.json();
-                                                                    setRoles(prev => prev.map(r => r.id === selectedRole.id ? {
-                                                                        ...r,
-                                                                        signed_in_user: updated.signed_in_user || { id: signInUserId, first_name: staffNameOnly(staff?.label || '').split(' ')[0], last_name: staffNameOnly(staff?.label || '').split(' ').slice(1).join(' ') },
-                                                                        signed_in_by: updated.signed_in_by || undefined,
-                                                                    } : r));
-                                                                    showToast(`${staffNameOnly(staff?.label || 'Staff')} signed into ${selectedRole.name}`);
-                                                                    setShowSignIn(false);
-                                                                    setSignInUserId(null);
-                                                                } catch {
-                                                                    showToast('Failed to sign in staff', 'error');
-                                                                }
-                                                                setSignInLoading(false);
-                                                            }}
-                                                            style={{ padding: '4px 12px' }}
-                                                        >
-                                                            <span className="material-icons-round" style={{ fontSize: 12 }}>login</span>
-                                                            {signInLoading ? 'Signing in...' : 'Confirm'}
-                                                        </button>
-                                                    </div>
-                                                );
-                                            })()}
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Escalation Summary — own chain + collapsible other chains */}
-                                {(() => {
-                                    // Standard priority + not mandatory → no escalation
-                                    if (selectedRole.priority !== 'Critical' && !selectedRole.mandatory) {
-                                        return (
-                                            <div className="card" style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', background: 'var(--surface-2)', border: '1px dashed var(--border-subtle)', boxShadow: 'none' }}>
-                                                <span className="material-icons-round" style={{ fontSize: 28, color: 'var(--text-disabled)', marginBottom: 10 }}>notifications_off</span>
-                                                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>Escalation Disabled</div>
-                                                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, maxWidth: 200, lineHeight: 1.4 }}>Only critical or mandatory roles can have escalation chains.</div>
-                                            </div>
-                                        );
-                                    }
-                                    const roleName = selectedRole.name.toLowerCase();
-                                    const allChains: { source: string; sourceId: string; levels: EscalationLevel[] }[] = [];
-                                    const seen = new Set<string>();
-                                    for (const r of roles) {
-                                        const levels = r.escalation_levels?.length ? r.escalation_levels : [];
-                                        if (levels.length === 0) continue;
-                                        const mentions = levels.some(l => l.target.toLowerCase() === roleName);
-                                        if (!mentions && r.id !== selectedRole.id) continue;
-                                        const key = levels.map(l => `${l.target}|${l.delay}`).join(';;');
-                                        if (seen.has(key)) continue;
-                                        seen.add(key);
-                                        allChains.push({ source: r.name, sourceId: r.id, levels: levels.slice().sort((a, b) => a.level - b.level) });
-                                    }
-                                    if (allChains.length === 0) {
-                                        if (selectedRole.escalation_levels?.length) {
-                                            allChains.push({ source: selectedRole.name, sourceId: selectedRole.id, levels: selectedRole.escalation_levels.slice().sort((a, b) => a.level - b.level) });
-                                        } else {
-                                            return (
-                                                <div className="card" style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', background: 'var(--surface-2)', border: '1px dashed var(--border-subtle)', boxShadow: 'none' }}>
-                                                    <span className="material-icons-round" style={{ fontSize: 28, color: 'var(--text-disabled)', marginBottom: 10 }}>link_off</span>
-                                                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>No Escalation Policy</div>
-                                                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, maxWidth: 220, lineHeight: 1.4 }}>This role has no escalation policy configured yet. Create one in the Escalation Config page.</div>
-                                                </div>
-                                            );
-                                        }
-                                    }
-                                    // Separate own chain from others
-                                    const ownIdx = allChains.findIndex(c => c.sourceId === selectedRole.id);
-                                    const ownChain = ownIdx >= 0 ? allChains[ownIdx] : allChains[0];
-                                    const otherChains = allChains.filter((_, i) => i !== (ownIdx >= 0 ? ownIdx : 0));
-
-                                    const renderLadder = (levels: EscalationLevel[]) => (
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
-                                            {levels.map((lvl, i, arr) => {
-                                                const isCurrentRole = lvl.target.toLowerCase() === roleName;
-                                                return (
-                                                    <div key={ladderLevelReactKey(lvl, i)} style={{ display: 'flex', alignItems: 'stretch', gap: 10 }}>
-                                                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 26, flexShrink: 0 }}>
-                                                            <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 24, height: 24, borderRadius: '50%', background: isCurrentRole ? 'var(--helix-primary)' : 'var(--surface-3)', color: isCurrentRole ? '#fff' : 'var(--text-secondary)', fontSize: 10, fontWeight: 700, flexShrink: 0, zIndex: 1 }}>{lvl.level}</span>
-                                                            {i < arr.length - 1 && (
-                                                                <div style={{ width: 2, flex: 1, background: 'var(--border-default)', minHeight: 10 }} />
-                                                            )}
-                                                        </div>
-                                                        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 12px', borderRadius: 'var(--radius-md)', background: isCurrentRole ? 'rgba(59,130,246,0.08)' : 'var(--surface-2)', border: `1px solid ${isCurrentRole ? 'rgba(59,130,246,0.25)' : 'var(--border-subtle)'}`, marginTop: i === 0 ? 0 : 4 }}>
-                                                            <span style={{ fontSize: 12, fontWeight: 600, color: isCurrentRole ? 'var(--helix-primary)' : 'var(--text-primary)' }}>
-                                                                {lvl.target}
-                                                                {isCurrentRole && <span style={{ fontSize: 10, fontWeight: 400, marginLeft: 6, color: 'var(--text-muted)' }}>(this role)</span>}
-                                                            </span>
-                                                            {ladderRowShowsDelay(arr, i, (_, idx) => Boolean(arr[idx]?.target?.trim())) && lvl.delay ? (
-                                                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                                                                    {lvl.level === 1 ? lvl.delay : `+${lvl.delay}`}
-                                                                </span>
-                                                            ) : null}
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    );
-
-                                    return (
-                                        <>
-                                            {/* Primary escalation chain */}
-                                            <div className="card" style={{ padding: '16px 20px' }}>
-                                                <h4 style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 12 }}>
-                                                    Escalation Chain
-                                                </h4>
-                                                {allChains.length > 1 && (
-                                                    <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                        <span className="material-icons-round" style={{ fontSize: 14, color: 'var(--text-muted)' }}>device_hub</span>
-                                                        {ownChain.source} chain
-                                                        <span style={{ fontSize: 9, fontWeight: 500, color: 'var(--text-muted)' }}>(Current)</span>
-                                                    </div>
-                                                )}
-                                                {renderLadder(ownChain.levels)}
-                                            </div>
-
-                                            {/* Other chains indicator */}
-                                            {otherChains.length > 0 && (
-                                                <div className="card" style={{ padding: '14px 20px' }}>
-                                                    <button
-                                                        onClick={() => setShowOtherChains(prev => !prev)}
-                                                        style={{
-                                                            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                                                            width: '100%', background: 'none', border: 'none', cursor: 'pointer', padding: 0,
-                                                        }}
-                                                    >
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                                            <span className="material-icons-round" style={{ fontSize: 16, color: 'var(--helix-primary)' }}>device_hub</span>
-                                                            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}>
-                                                                Also used in {otherChains.length} other escalation chain{otherChains.length !== 1 ? 's' : ''}
-                                                            </span>
-                                                        </div>
-                                                        <span className="material-icons-round" style={{ fontSize: 18, color: 'var(--text-muted)', transition: 'transform 0.2s', transform: showOtherChains ? 'rotate(180deg)' : 'rotate(0deg)' }}>expand_more</span>
-                                                    </button>
-
-                                                    {showOtherChains && (
-                                                        <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                                                            {otherChains.map((chain, ci) => (
-                                                                <div key={ci}>
-                                                                    <div
-                                                                        style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
-                                                                        onClick={() => { setSelectedId(chain.sourceId); setShowOtherChains(false); }}
-                                                                    >
-                                                                        <span className="material-icons-round" style={{ fontSize: 14, color: 'var(--text-muted)' }}>arrow_forward</span>
-                                                                        {chain.source} chain
-                                                                        <span className="material-icons-round" style={{ fontSize: 12, color: 'var(--text-disabled)' }}>open_in_new</span>
-                                                                    </div>
-                                                                    {renderLadder(chain.levels)}
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            )}
-                                        </>
-                                    );
-                                })()}
-
-                                {/* Quick Actions */}
-                                <div className="card" style={{ padding: '16px 20px' }}>
-                                    <h4 style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 12 }}>Actions</h4>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                                        <button className="btn btn-secondary btn-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={() => openEditModal(selectedRole)}>
-                                            <span className="material-icons-round" style={{ fontSize: 14 }}>edit</span>Edit Role
-                                        </button>
-                                        <button className="btn btn-danger btn-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setConfirmDelete(selectedRole)}>
-                                            <span className="material-icons-round" style={{ fontSize: 14 }}>delete</span>Remove Role
-                                        </button>
-                                    </div>
-                                </div>
+                            <div ref={detailPanelRef} className="rl-side">
+                                <RoleDetail
+                                    key={selectedRole.id}
+                                    role={selectedRole}
+                                    roles={roles}
+                                    people={staffPeople}
+                                    peopleById={peopleById}
+                                    externalEnabled={facilityExternalEnabled}
+                                    signingIn={signInLoading}
+                                    showOtherChains={showOtherChains}
+                                    onSignIn={(userId, name) => signInStaff(selectedRole, userId, name)}
+                                    onEdit={() => { ensureStaff(); openEditModal(selectedRole); }}
+                                    peopleNote={staffPeople.length === 0 ? staffMissingNote : undefined}
+                                    onDelete={() => setConfirmDelete(selectedRole)}
+                                    onSelectRole={id => { setSelectedId(id); setShowOtherChains(false); }}
+                                    onToggleOtherChains={() => setShowOtherChains(prev => !prev)}
+                                    onClose={() => { setSelectedId(null); setShowOtherChains(false); }}
+                                />
                             </div>
                         )}
                     </div>

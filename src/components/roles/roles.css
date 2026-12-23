@@ -1,0 +1,264 @@
+/* Roles page. Same look as Scheduling → Schedulers: builds on scheduling/schedulers.css (sd-*),
+   scheduling/roster.css (ro-*) and departments/workstation-people.css (wp-*). */
+@import '../scheduling/roster.css';
+@import '../scheduling/schedulers.css';
+@import '../departments/workstation-people.css';
+
+/* ── Page ───────────────────────────────────────────────────── */
+.rl-main {
+  flex: 1; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 14px;
+  padding: 18px 24px 20px; background: var(--bg-900);
+}
+.rl-top { flex-shrink: 0; container-type: inline-size; container-name: sd; }
+.rl-cols { flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 400px); gap: 14px; align-items: stretch; }
+.rl-cols--solo { grid-template-columns: minmax(0, 1fr); }
+.rl-side { min-width: 0; min-height: 0; height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; border-radius: 12px; }
+
+/* Summary strip */
+.rl-kpis .sd-kpi { padding-top: 14px; padding-bottom: 16px; }
+.rl-kpi--crit .sd-kpi__label { color: var(--critical); }
+.rl-kpi--crit.is-on::after { background: var(--critical); }
+.rl-badge--crit { color: var(--critical); background: var(--critical-bg); border-color: #ecd3d6; }
+
+/* ── Roles list ─────────────────────────────────────────────── */
+.rl-list {
+  min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 12px; background: #fff; border: 1px solid var(--border-default);
+  container-type: inline-size; container-name: rll;
+}
+.rl-list__head { flex-shrink: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-2); }
+.rl-list__head h3 { margin: 0; font-size: 14px; font-weight: 700; color: var(--text-primary); }
+.rl-list__filters { margin-left: auto; }
+.rl-list__filters .settings-pill-group { padding: 2px; }
+.rl-list__filters .settings-pill { padding: 5px 11px; font-size: 12px; white-space: nowrap; }
+.rl-list__scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.rl-list__foot { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 9px 14px; border-top: 1px solid var(--border-subtle); font-size: 12px; color: var(--text-muted); background: var(--surface-2); }
+.rl-pager { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+
+.rl-row {
+  /* Fixed last column so who is signed in lines up down the list. */
+  position: relative; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 262px; align-items: center; gap: 14px;
+  padding: 9px 12px 9px 14px; border-bottom: 1px solid var(--border-subtle); cursor: pointer; transition: background 0.12s; outline: none;
+}
+.rl-row:last-child { border-bottom: none; }
+.rl-row:hover { background: var(--surface-hover); }
+.rl-row:focus-visible { box-shadow: inset 0 0 0 2px var(--helix-accent); }
+.rl-row.is-on { background: rgba(30, 58, 95, 0.06); }
+.rl-row.is-on::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--helix-primary); }
+.rl-row__main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rl-row.is-on .rl-row__icon { color: #fff; background: var(--helix-primary); }
+.rl-row.is-vacant:not(.is-on) .rl-row__icon { color: var(--warning); background: var(--warning-bg); box-shadow: inset 0 0 0 1px #eee3c6; }
+.rl-row__text { min-width: 0; display: grid; }
+.rl-row__name { font-size: 13px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rl-row__sub { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rl-row.is-off .rl-row__name { color: var(--text-muted); }
+
+.rl-row__holder { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rl-row__who { display: grid; min-width: 0; }
+.rl-row__whoname { font-size: 12.5px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rl-row__whojob { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.rl-row__end { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.rl-chains { cursor: pointer; font: inherit; font-size: 11.5px; font-weight: 600; }
+.rl-chains:hover { border-color: var(--info); }
+.rl-pri--crit { color: var(--critical); background: var(--critical-bg); border-color: #ecd3d6; }
+.rl-pri--warn { color: var(--warning); background: var(--warning-bg); border-color: #eee3c6; }
+.rl-pri--plain { color: var(--text-muted); background: var(--surface-3); border-color: var(--border-default); }
+.rl-row__actions { display: inline-flex; align-items: center; margin-left: 2px; opacity: 0.4; transition: opacity 0.15s; }
+.rl-row:hover .rl-row__actions, .rl-row:focus-within .rl-row__actions, .rl-row.is-on .rl-row__actions { opacity: 1; }
+
+.rl-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 40px 20px; text-align: center; }
+.rl-empty > .material-icons-round { color: var(--text-disabled); margin-bottom: 4px; }
+.rl-empty__title { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+.rl-empty__text { margin: 0 0 8px; font-size: 12.5px; color: var(--text-muted); }
+
+/* A narrower list: who is signed in moves under the role. */
+@container rll (max-width: 760px) {
+  .rl-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; }
+  .rl-row__end .sd-tag--temp, .rl-row__end .rl-chains { display: none; }
+}
+@container rll (max-width: 640px) {
+  .rl-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .rl-row__holder { grid-column: 1 / -1; grid-row: 2; padding-left: 40px; }
+  .rl-row__end { grid-column: 2; grid-row: 1; }
+}
+@container rll (max-width: 460px) {
+  .rl-row__end .sd-tag--temp, .rl-row__end .sd-tag--soon { display: none; }
+  .rl-list__filters { margin-left: 0; width: 100%; overflow-x: auto; }
+}
+
+/* ── Role detail ────────────────────────────────────────────── */
+.rl-detail { container-type: inline-size; container-name: sd; }
+.rl-detail__head { align-items: flex-start; }
+.rl-detail__head .sd-panel__title h3 { font-size: 15.5px; overflow-wrap: anywhere; }
+.rl-detail__top { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; margin-right: -6px; }
+.rl-detail__edit { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; }
+.rl-detail__close { width: 30px; height: 30px; border-radius: 8px; color: var(--text-muted); }
+.rl-detail__close:hover { color: var(--text-primary); background: rgba(0, 0, 0, 0.06); }
+.rl-detail__tags { flex: 1 1 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rl-detail__desc { flex: 1 1 100%; margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
+.rl-none--off { background: var(--surface-2); border-color: var(--border-default); }
+.rl-none--off .sd-none__icon { color: var(--text-muted); border-color: var(--border-default); }
+.rl-detail .wp-team { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.rl-detail__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 14px; border-top: 1px solid var(--border-subtle); }
+.rl-detail__actions .btn { justify-content: center; }
+
+/* Settings as two columns of label and value. */
+.rl-kv { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--border-default); border-radius: 10px; overflow: hidden; }
+.rl-kv__item { display: grid; gap: 2px; padding: 9px 12px; border-top: 1px solid var(--border-subtle); min-width: 0; }
+.rl-kv__item:nth-child(-n+2) { border-top: none; }
+.rl-kv__item:nth-child(2n) { border-left: 1px solid var(--border-subtle); }
+.rl-kv dt { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-muted); }
+.rl-kv dt .material-icons-round { color: var(--text-disabled); }
+.rl-kv dd { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.rl-kv dd.is-off { color: var(--text-muted); font-weight: 500; }
+
+/* Escalation chain: a timeline of roles, who is signed in to each, and the wait between them. */
+.rl-ladder { margin: 0; padding: 0; list-style: none; }
+.rl-step { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr); column-gap: 10px; }
+.rl-step__rail { grid-row: 1 / span 2; display: flex; justify-content: center; padding-top: 9px; }
+/* The line from this step's number down to the next one. */
+.rl-step:not(:last-child) .rl-step__rail::after {
+  content: ''; position: absolute; left: 12px; top: 37px; bottom: -7px; width: 2px; border-radius: 2px; background: var(--border-default);
+}
+.rl-step__num {
+  position: relative; z-index: 1; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; color: var(--text-secondary); background: #fff; box-shadow: inset 0 0 0 1.5px var(--border-strong);
+}
+.rl-step.is-current .rl-step__num { color: #fff; background: var(--helix-primary); box-shadow: 0 2px 6px rgba(30, 58, 95, 0.28); }
+.rl-step.is-vacant:not(.is-current) .rl-step__num { color: var(--warning); background: var(--warning-bg); box-shadow: inset 0 0 0 1.5px #e3d4a8; }
+
+.rl-step__card { min-width: 0; display: grid; gap: 5px; padding: 9px 11px; border-radius: 10px; background: #fff; border: 1px solid var(--border-default); }
+.rl-step.is-current .rl-step__card { background: rgba(30, 58, 95, 0.05); border-color: rgba(30, 58, 95, 0.28); }
+.rl-step__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.rl-step__name { min-width: 0; padding: 0; border: none; background: none; font: inherit; text-align: left; font-size: 12.5px; line-height: 1.35; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.rl-step__name--link { cursor: pointer; }
+.rl-step__name--link:hover { color: var(--helix-primary); text-decoration: underline; }
+.rl-step.is-current .rl-step__name { color: var(--helix-primary); }
+.rl-step__here { flex-shrink: 0; height: 18px; padding: 0 7px; border-radius: 99px; display: inline-grid; place-items: center; font-size: 10.5px; font-weight: 600; color: #fff; background: var(--helix-primary); white-space: nowrap; }
+.rl-step__who { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; }
+.rl-step__person { font-weight: 600; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rl-step__job { flex-shrink: 1; min-width: 0; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rl-step__job::before { content: '·'; margin-right: 6px; color: var(--text-disabled); }
+.rl-step__vacant, .rl-step__none { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.rl-step__vacant { color: var(--warning); }
+.rl-step__none { color: var(--text-muted); }
+
+/* The wait before the next step, beside the line. */
+.rl-step__wait { grid-column: 2; display: flex; align-items: center; gap: 5px; padding: 7px 2px 9px; font-size: 11.5px; color: var(--text-muted); }
+.rl-step__wait > .material-icons-round { color: var(--text-disabled); }
+.rl-step__wait strong { font-weight: 650; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.rl-chain__total { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); white-space: nowrap; }
+.rl-chain__total > .material-icons-round { color: var(--text-disabled); }
+.rl-chain__label { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.rl-chain__label em { font-style: normal; font-size: 11px; font-weight: 500; color: var(--text-muted); }
+.rl-others { margin-top: 10px; border: 1px dashed var(--border-default); border-radius: 10px; background: var(--surface-2); }
+.rl-others__toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: none; background: none; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--text-primary); cursor: pointer; text-align: left; }
+.rl-others__toggle > span:not(.material-icons-round) { flex: 1; }
+.rl-others__toggle > .material-icons-round { color: var(--text-muted); }
+.rl-others__chain { padding: 4px 12px 12px; border-top: 1px solid var(--border-subtle); }
+.rl-others .rl-others__open { display: inline-flex; align-items: center; gap: 3px; margin: 6px 0 8px; font-size: 12px; font-weight: 600; text-decoration: none; }
+.rl-others .rl-others__open:hover { text-decoration: underline; }
+
+/* Small windows: one column, the page scrolls. */
+@media (max-width: 1080px) {
+  .rl-main { overflow-y: auto; }
+  .rl-cols { grid-template-columns: minmax(0, 1fr); flex: none; }
+  .rl-list, .rl-side { height: auto; }
+  .rl-list__scroll { max-height: 60vh; }
+  .rl-side { overflow: visible; }
+}
+
+/* ── Dialogs: add, edit and remove a role ───────────────────── */
+.rl-modal { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(2px); }
+.rl-dialog {
+  max-height: min(90vh, 880px); display: flex; flex-direction: column; outline: none; overflow: hidden;
+  border-radius: 16px; background: #fff; border: 1px solid var(--border-default); box-shadow: 0 28px 70px -18px rgba(15, 23, 42, 0.4), 0 2px 6px rgba(15, 23, 42, 0.08);
+  container-type: inline-size; container-name: sd;
+}
+.rl-dialog__head { flex-shrink: 0; padding: 16px 18px 14px; border-bottom: 1px solid var(--border-subtle); background: linear-gradient(180deg, #fbfcfd, #f6f8fa); }
+.rl-dialog__title { display: flex; align-items: center; gap: 12px; }
+.rl-dialog__text { flex: 1; min-width: 0; }
+.rl-dialog__text h3 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; color: var(--text-primary); }
+.rl-dialog__text p { margin: 2px 0 0; font-size: 12.5px; color: var(--text-muted); overflow-wrap: anywhere; }
+.rl-dialog--danger .sd-panel__icon { background: var(--critical); box-shadow: 0 4px 10px rgba(158, 58, 66, 0.25); }
+.rl-dialog__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+.rl-dialog__foot { flex-shrink: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border-subtle); background: var(--surface-2); }
+.rl-dialog__foot .btn { display: inline-flex; align-items: center; gap: 5px; }
+.rl-dialog__foot .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.rl-dialog__spacer { flex: 1; }
+.rl-dialog__lead { margin: 0; font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
+.rl-dialog__lead strong { color: var(--text-primary); }
+
+/* Steps */
+.rl-steps { display: flex; align-items: center; gap: 0; margin: 14px 0 0; padding: 0; list-style: none; }
+.rl-stepdot { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 500; color: var(--text-muted); }
+.rl-stepdot + .rl-stepdot::before { content: ''; width: 44px; height: 2px; margin: 0 12px; border-radius: 2px; background: var(--border-default); }
+.rl-stepdot.is-on + .rl-stepdot::before, .rl-stepdot.is-done + .rl-stepdot::before { background: var(--helix-primary); }
+.rl-stepdot__num { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; color: var(--text-muted); background: #fff; box-shadow: inset 0 0 0 1.5px var(--border-strong); }
+.rl-stepdot.is-on { font-weight: 700; color: var(--text-primary); }
+.rl-stepdot.is-on .rl-stepdot__num { color: #fff; background: var(--helix-primary); box-shadow: 0 2px 6px rgba(30, 58, 95, 0.28); }
+.rl-stepdot.is-done .rl-stepdot__num { color: var(--success); background: var(--success-bg); box-shadow: inset 0 0 0 1.5px #b9d8c6; }
+
+/* Fields */
+.rl-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.rl-field { min-width: 0; display: grid; gap: 6px; align-content: start; }
+.rl-field--wide { grid-column: 1 / -1; }
+.rl-field__label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.rl-field__label .label { margin: 0; }
+.rl-field__aside { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.rl-field__hint { font-size: 11.5px; color: var(--text-muted); }
+.rl-field .input { font-size: 13px; }
+.rl-field textarea.input { min-height: 68px; resize: vertical; }
+.rl-name { display: grid; grid-template-columns: minmax(0, 0.42fr) minmax(0, 1fr); gap: 8px; }
+.rl-name .input:disabled { background: var(--surface-3); color: var(--text-muted); cursor: not-allowed; }
+
+/* Option rows */
+.rl-optgroup { display: grid; gap: 8px; }
+.rl-optgroup .sd-block__head { margin-bottom: 0; }
+.rl-opts { border: 1px solid var(--border-default); border-radius: 12px; background: #fff; }
+.rl-opt { transition: background 0.15s; }
+.rl-opt + .rl-opt { border-top: 1px solid var(--border-subtle); }
+.rl-opt:first-child { border-radius: 11px 11px 0 0; }
+.rl-opt:last-child { border-radius: 0 0 11px 11px; }
+.rl-opt:only-child { border-radius: 11px; }
+.rl-opt__main { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
+.rl-opt__icon { width: 32px; height: 32px; flex-shrink: 0; border-radius: 9px; display: grid; place-items: center; color: var(--text-muted); background: var(--surface-3); transition: background 0.15s, color 0.15s; }
+.rl-opt__text { flex: 1; min-width: 0; }
+.rl-opt__title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.rl-opt__desc { margin-top: 1px; font-size: 11.5px; line-height: 1.45; color: var(--text-muted); }
+.rl-opt__control { flex-shrink: 0; display: flex; align-items: center; }
+.rl-opt__more { padding: 0 14px 14px 58px; display: grid; gap: 8px; }
+.rl-opt.is-on .rl-opt__icon { color: #fff; background: var(--helix-primary); }
+.rl-opt--crit.is-on { background: #fdf7f7; }
+.rl-opt--crit.is-on .rl-opt__icon { background: var(--critical); }
+.rl-opt--info.is-on { background: #f6f9fc; }
+.rl-opt--info.is-on .rl-opt__icon { background: var(--info); }
+.rl-opt__none { font-size: 11.5px; color: var(--text-muted); }
+.rl-opt__need { display: flex; align-items: flex-start; gap: 5px; font-size: 12px; line-height: 1.4; font-weight: 500; color: var(--critical); }
+.rl-opt__need > .material-icons-round { margin-top: 1px; }
+/* Why Save and Next are held: its own line above the buttons. */
+.rl-dialog__need { order: -1; flex: 1 1 100%; display: flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: 12px; font-weight: 500; color: var(--critical); }
+.rl-opt__more .ro-people__search .input { background: #fff; }
+
+/* Escalation step: the same timeline as the role panel, with the role and wait as fields. */
+.rl-ed { display: grid; gap: 14px; }
+.rl-ed .rl-step__card { gap: 7px; }
+.rl-ed__pick { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rl-ed__pick > :first-child { flex: 1; min-width: 0; }
+.rl-ed__remove { flex-shrink: 0; width: 30px; height: 30px; padding: 0; justify-content: center; color: var(--text-muted); }
+.rl-ed__remove:hover { color: var(--critical); background: var(--critical-bg); }
+.rl-ed .rl-step__wait { flex-wrap: wrap; gap: 7px; padding: 8px 2px 10px; font-size: 12px; }
+.rl-ed__wait { width: 124px; }
+.rl-ed__add {
+  align-self: start; display: inline-flex; align-items: center; gap: 6px; margin-left: 36px; padding: 7px 12px 7px 9px; cursor: pointer; font: inherit;
+  font-size: 12.5px; font-weight: 600; color: var(--helix-primary); border-radius: 9px; background: #fff; border: 1px dashed var(--border-strong); transition: border-color 0.15s, background 0.15s;
+}
+.rl-ed__add:hover { border-color: var(--helix-primary); background: rgba(30, 58, 95, 0.04); }
+.rl-ed__max { margin: 0 0 0 36px; font-size: 11.5px; color: var(--text-muted); }
+
+@container sd (max-width: 520px) {
+  .rl-fields { grid-template-columns: minmax(0, 1fr); }
+  .rl-opt__more { padding-left: 14px; }
+  .rl-stepdot + .rl-stepdot::before { width: 20px; margin: 0 8px; }
+}
