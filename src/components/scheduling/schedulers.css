@@ -96,7 +96,28 @@ button.sd-kpi:disabled { cursor: default; }
 
 .sd-group + .sd-group { margin-top: 2px; padding-top: 2px; border-top: 1px solid var(--border-subtle); }
 .sd-group__label { padding: 10px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
-.sd-group__rooms { position: relative; margin-left: 22px; padding-left: 8px; border-left: 1px dashed var(--border-strong); }
+/* A workstation row: a twisty that folds its rooms, then the row itself. */
+.sd-group__head { display: flex; align-items: center; }
+.sd-group__head > .sd-place, .sd-group__head > .sd-group__label { flex: 1; min-width: 0; }
+.sd-twist {
+  flex-shrink: 0; width: 22px; height: 30px; padding: 0; border: none; border-radius: 6px; background: transparent;
+  display: grid; place-items: center; color: var(--text-muted); cursor: pointer; transition: background 0.12s, color 0.12s;
+}
+.sd-twist:hover:not(:disabled) { background: var(--surface-3); color: var(--text-primary); }
+.sd-twist:focus-visible { outline: 2px solid var(--helix-accent); outline-offset: 1px; }
+.sd-twist:disabled { cursor: default; opacity: 0.45; }
+.sd-twist--none { cursor: default; }
+.sd-twist > .material-icons-round { transition: transform 0.15s ease; }
+.sd-group.is-open > .sd-group__head .sd-twist > .material-icons-round { transform: rotate(90deg); }
+/* The guide line drops from the twisty. */
+.sd-group__rooms { position: relative; margin: 0 0 4px 10px; padding-left: 12px; border-left: 1px dashed var(--border-strong); }
+/* The selected room is folded away inside this workstation. */
+.sd-place.is-within:not(.is-on) { background: rgba(30, 58, 95, 0.04); }
+.sd-place.is-within:not(.is-on)::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: rgba(30, 58, 95, 0.35); }
+
+.sd-list__bar { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; font-size: 11.5px; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle); }
+.sd-list__fold { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; margin-right: -6px; border: none; border-radius: 6px; background: transparent; font: inherit; font-size: 11.5px; font-weight: 600; color: var(--helix-primary); cursor: pointer; }
+.sd-list__fold:hover { background: rgba(30, 58, 95, 0.07); }
 
 .sd-place {
   position: relative; width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 1px 0;

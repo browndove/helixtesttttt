@@ -148,13 +148,23 @@ function Kpis({ stats, filter, onFilter }: { stats: Stats; filter: Filter; onFil
 
 /* ── Workstation list ─────────────────────────────────────────── */
 
-function PlaceRow({ ws, selected, dim, nested, onSelect }: { ws: Workstation; selected: boolean; dim?: boolean; nested?: boolean; onSelect: () => void }) {
+function PlaceRow({ ws, selected, dim, nested, rooms = 0, within, onSelect }: {
+    ws: Workstation;
+    selected: boolean;
+    dim?: boolean;
+    nested?: boolean;
+    /** How many rooms the workstation has (shown after its scheduler). */
+    rooms?: number;
+    /** The selected room is inside this workstation, folded away. */
+    within?: boolean;
+    onSelect: () => void;
+}) {
     const count = ws.schedulers.length;
     const ending = ws.schedulers.some(s => isTemporary(s) && endLabel(s.until).soon);
     return (
         <button
             type="button"
-            className={`sd-place${selected ? ' is-on' : ''}${dim ? ' is-dim' : ''}${nested ? ' sd-place--room' : ''}`}
+            className={`sd-place${selected ? ' is-on' : ''}${dim ? ' is-dim' : ''}${nested ? ' sd-place--room' : ''}${within ? ' is-within' : ''}`}
             aria-current={selected ? 'true' : undefined}
             onClick={onSelect}
         >
@@ -163,6 +173,7 @@ function PlaceRow({ ws, selected, dim, nested, onSelect }: { ws: Workstation; se
                 <span className="sd-place__name">{nested ? roomName(ws) : ws.name}</span>
                 <span className="sd-place__sub">
                     {count === 0 ? 'No scheduler' : count === 1 ? ws.schedulers[0].name : `${count} schedulers`}
+                    {rooms > 0 && ` · ${rooms} ${rooms === 1 ? 'room' : 'rooms'}`}
                 </span>
             </span>
             {count === 0 ? (
@@ -329,6 +340,8 @@ export default function SchedulersTab({ people, onNotify }: { people: Person[]; 
     const [selected, setSelected] = useState(() => (cameFrom ? `${cameFrom.kind === 'unit' ? cameFrom.id : `d:${cameFrom.id}`}|` : ''));
     const [query, setQuery] = useState('');
     const [filter, setFilter] = useState<Filter>('all');
+    /** Workstations whose rooms were opened or folded by hand. The rest are folded, except the one holding the selected room. */
+    const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
     /** False on a server that doesn't report schedulers yet: everything would wrongly read as "no scheduler". */
     const [reported, setReported] = useState(true);
@@ -404,8 +417,16 @@ export default function SchedulersTab({ people, onNotify }: { people: Person[]; 
     const current = byKey.get(selected) || fallback;
     const parentOf = (ws: Workstation) => (ws.kind === 'cubicle' ? groups.find(g => g.id === ws.group_id)?.head || null : null);
     const visible = groups
-        .map(g => ({ ...g, rooms: g.rooms.filter(matches), headMatches: !!g.head && matches(g.head) }))
+        .map(g => ({ ...g, rooms: g.rooms.filter(matches), roomTotal: g.rooms.length, headMatches: !!g.head && matches(g.head) }))
         .filter(g => g.headMatches || g.rooms.length > 0);
+
+    // A search or filter shows its matching rooms, so everything is open while one is on.
+    const narrowing = query.trim() !== '' || filter !== 'all';
+    const holdsSelection = (g: Group) => g.rooms.some(r => r.key === current?.key);
+    const isOpen = (g: Group) => narrowing || (openGroups[g.id] ?? holdsSelection(g));
+    const foldable = groups.filter(g => g.rooms.length > 0);
+    const allOpen = foldable.length > 0 && foldable.every(isOpen);
+    const roomCount = groups.reduce((n, g) => n + g.rooms.length, 0);
 
     return (
         <div className="ro-page sd-page">
@@ -426,26 +447,69 @@ export default function SchedulersTab({ people, onNotify }: { people: Person[]; 
                         </div>
                         <Segmented label="Show" value={filter} onChange={setFilter} options={FILTERS} />
                     </div>
+                    {(foldable.length > 0 || narrowing) && (
+                        <div className="sd-list__bar">
+                            <span>
+                                {narrowing
+                                    ? 'Showing matches'
+                                    : `${groups.length} ${groups.length === 1 ? 'workstation' : 'workstations'} · ${roomCount} ${roomCount === 1 ? 'room' : 'rooms'}`}
+                            </span>
+                            {foldable.length > 0 && !narrowing && (
+                                <button type="button" className="sd-list__fold" onClick={() => setOpenGroups(Object.fromEntries(foldable.map(g => [g.id, !allOpen])))}>
+                                    <Icon name={allOpen ? 'unfold_less' : 'unfold_more'} size={15} />
+                                    {allOpen ? 'Collapse all' : 'Expand all'}
+                                </button>
+                            )}
+                        </div>
+                    )}
                     <div className="sd-list__scroll">
                         {visible.length === 0 ? (
                             <div className="sd-list__empty">
                                 <Icon name="search_off" size={22} />
                                 <span>{filter === 'none' && !query ? 'Every workstation has a scheduler.' : 'Nothing matches.'}</span>
                             </div>
-                        ) : visible.map(g => (
-                            <div key={g.id} className="sd-group">
-                                {g.head ? (
-                                    <PlaceRow ws={g.head} selected={current?.key === g.head.key} dim={!g.headMatches} onSelect={() => setSelected(g.head!.key)} />
-                                ) : (
-                                    <div className="sd-group__label">{g.name}</div>
-                                )}
-                                {g.rooms.length > 0 && (
+                        ) : visible.map(g => {
+                            const hasRooms = g.rooms.length > 0;
+                            const open = hasRooms && isOpen(g);
+                            return (
+                            <div key={g.id} className={`sd-group${open ? ' is-open' : ''}`}>
+                                <div className="sd-group__head">
+                                    {hasRooms ? (
+                                        <button
+                                            type="button"
+                                            className="sd-twist"
+                                            aria-expanded={open}
+                                            aria-label={`${open ? 'Hide' : 'Show'} the rooms of ${g.name}`}
+                                            title={narrowing ? 'Rooms that match are shown' : open ? 'Hide rooms' : 'Show rooms'}
+                                            disabled={narrowing}
+                                            onClick={() => setOpenGroups(prev => ({ ...prev, [g.id]: !open }))}
+                                        >
+                                            <Icon name="chevron_right" size={18} />
+                                        </button>
+                                    ) : (
+                                        <span className="sd-twist sd-twist--none" aria-hidden />
+                                    )}
+                                    {g.head ? (
+                                        <PlaceRow
+                                            ws={g.head}
+                                            selected={current?.key === g.head.key}
+                                            dim={!g.headMatches}
+                                            rooms={g.roomTotal}
+                                            within={!open && holdsSelection(g)}
+                                            onSelect={() => setSelected(g.head!.key)}
+                                        />
+                                    ) : (
+                                        <div className="sd-group__label">{g.name}</div>
+                                    )}
+                                </div>
+                                {open && (
                                     <div className="sd-group__rooms">
                                         {g.rooms.map(r => <PlaceRow key={r.key} ws={r} nested selected={current?.key === r.key} onSelect={() => setSelected(r.key)} />)}
                                     </div>
                                 )}
                             </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 </aside>
 
