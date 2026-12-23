@@ -4,13 +4,15 @@ import { buildTenantUpstreamUrl, mergeFacilityIntoBody } from '@/lib/proxy-upstr
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3000';
 
-/** Scheduling routes the admin panel uses: facility-wide settings only. */
+/** Scheduling routes the admin panel uses: facility-wide settings, and who schedules each workstation. */
 const ALLOWED = new Set([
     'clock-zones',
     'clock-settings',
     'shift-types',
     'roster-visibility',
     'leave-windows',
+    // Workstations and rosters: who schedules each one (GET /places, /places/schedulers).
+    'places',
 ]);
 
 /**

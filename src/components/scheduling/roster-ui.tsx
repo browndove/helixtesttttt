@@ -197,7 +197,13 @@ export function ToggleChips<T extends string | number>({ options, values, onChan
     );
 }
 
-export function Avatar({ name }: { name: string }) {
+/** Profile photo when there is one; initials if not, or if the photo fails to load. */
+export function Avatar({ name, photo }: { name: string; photo?: string }) {
+    const [failed, setFailed] = useState(false);
+    if (photo && !failed) {
+        // eslint-disable-next-line @next/next/no-img-element -- external S3 photo, no image optimisation set up for it
+        return <img className="ro-avatar ro-avatar--photo" src={photo} alt="" aria-hidden loading="lazy" onError={() => setFailed(true)} />;
+    }
     return <span className="ro-avatar" aria-hidden>{initialsOf(name)}</span>;
 }
 
@@ -242,7 +248,7 @@ export function PeoplePicker({ people, value, onChange, label, multiple = true, 
                         const name = byId.get(id)?.name || 'Unknown person';
                         return (
                             <span key={id} className="ro-person">
-                                <Avatar name={name} />
+                                <Avatar name={name} photo={byId.get(id)?.photo} />
                                 <span className="ro-person__name">{name}</span>
                                 {!disabled && (
                                     <button type="button" className="ro-chip__x" aria-label={`Remove ${name}`} onClick={() => onChange(value.filter(v => v !== id))}><Icon name="close" size={13} /></button>
@@ -277,7 +283,7 @@ export function PeoplePicker({ people, value, onChange, label, multiple = true, 
                             {matches.map(p => (
                                 <li key={p.id} role="option" aria-selected={false}>
                                     <button type="button" className="ro-people__opt" onMouseDown={e => e.preventDefault()} onClick={() => pick(p.id)}>
-                                        <Avatar name={p.name} />
+                                        <Avatar name={p.name} photo={p.photo} />
                                         <span className="ro-people__text">
                                             <span className="ro-people__name">{p.name}</span>
                                             {p.sub && <span className="ro-people__sub">{p.sub}</span>}

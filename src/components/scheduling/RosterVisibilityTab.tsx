@@ -204,7 +204,7 @@ export default function RosterVisibilityTab({ people, onNotify }: { people: Pers
                                             return (
                                                 <tr key={g.user_id}>
                                                     <td>
-                                                        <span className="rv-person"><Avatar name={person?.name || '?'} />{person?.name || 'Unknown person'}</span>
+                                                        <span className="rv-person"><Avatar name={person?.name || '?'} photo={person?.photo} />{person?.name || 'Unknown person'}</span>
                                                     </td>
                                                     <td className="ro-muted">{person?.sub || '—'}</td>
                                                     <td>

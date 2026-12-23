@@ -13,6 +13,7 @@ import './roster.css';
 import ClockRulesTab from './ClockRulesTab';
 import ShiftTypesTab from './ShiftTypesTab';
 import RosterVisibilityTab from './RosterVisibilityTab';
+import SchedulersTab from './SchedulersTab';
 import { Empty, Icon, type Notify } from './roster-ui';
 
 /**
@@ -21,7 +22,7 @@ import { Empty, Icon, type Notify } from './roster-ui';
  * Scheduling on/off is in Settings, under Facility.
  */
 
-type Tab = 'locations' | 'clock-rules' | 'shift-types' | 'visibility';
+type Tab = 'locations' | 'clock-rules' | 'shift-types' | 'visibility' | 'schedulers';
 type Toast = { message: string; variant: 'success' | 'error' | 'info' };
 
 const TABS: Array<{ id: Tab; icon: string; label: string; sub: string }> = [
@@ -30,6 +31,7 @@ const TABS: Array<{ id: Tab; icon: string; label: string; sub: string }> = [
     // Standard shift codes (ShiftTypesTab) are built but hidden for now; add this back to show them:
     // { id: 'shift-types', icon: 'view_timeline', label: 'Standard shift codes', sub: 'Codes new workstations copy' },
     { id: 'visibility', icon: 'visibility', label: 'Roster visibility', sub: 'What staff see of other departments' },
+    { id: 'schedulers', icon: 'manage_accounts', label: 'Schedulers', sub: 'Who builds each workstation’s roster' },
 ];
 
 function tabFromHash(): Tab {
@@ -80,7 +82,7 @@ export default function SchedulingWorkspace() {
         window.history.replaceState(null, '', `#${t}`);
     };
 
-    // Staff, for picking who sees every roster.
+    // Staff, for picking who sees every roster and who schedules a workstation.
     useEffect(() => {
         let alive = true;
         void fetchAllStaffPayload({ credentials: 'include' }).then(({ ok, data }) => {
@@ -110,6 +112,7 @@ export default function SchedulingWorkspace() {
             case 'clock-rules': return <ClockRulesTab onNotify={notify} onOpenLocations={() => go('locations')} />;
             case 'shift-types': return <ShiftTypesTab onNotify={notify} />;
             case 'visibility': return <RosterVisibilityTab people={people} onNotify={notify} />;
+            case 'schedulers': return <SchedulersTab people={people} onNotify={notify} />;
         }
     };
 

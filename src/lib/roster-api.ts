@@ -200,14 +200,16 @@ export function normalizeClockSettings(raw: unknown): ClockSettings & { enabledI
 }
 
 /* ── People ──────────────────────────────────────────────────── */
-export type Person = { id: string; name: string; sub: string };
+/** photo: their profile picture URL, when they have one. */
+export type Person = { id: string; name: string; sub: string; photo?: string };
 
 export function personFromStaff(raw: unknown): Person | null {
     const r = rec(raw);
     const id = str(r.id) || str(r.user_id) || str(r.staff_id);
     if (!id) return null;
     const name = str(r.display_name).trim() || [str(r.first_name), str(r.last_name)].filter(Boolean).join(' ') || str(r.email) || 'Unnamed';
-    return { id, name, sub: str(r.job_title) || str(r.position_title) || str(r.email) };
+    const photo = (str(r.profile_photo_url) || str(r.photo_url) || str(r.avatar_url)).trim();
+    return { id, name, sub: str(r.job_title) || str(r.position_title) || str(r.email), ...(photo ? { photo } : {}) };
 }
 
 export function initialsOf(name: string): string {
