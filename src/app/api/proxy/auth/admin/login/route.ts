@@ -36,7 +36,8 @@ export async function POST(req: NextRequest) {
         });
 
         const text = await res.text();
-        console.log('[proxy admin/login] Backend status:', res.status, 'body preview:', text.substring(0, 300));
+        // Status only: without 2FA the body holds the session tokens.
+        console.log('[proxy admin/login] Backend status:', res.status);
 
         let data: unknown;
         try {

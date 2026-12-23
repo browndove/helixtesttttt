@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { REFRESH_COOKIE, refreshTokenFrom, sessionCookie, withoutRefreshToken } from '@/lib/session-renew';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3000';
 
@@ -66,8 +67,8 @@ export async function POST(req: NextRequest) {
         });
 
         const text = await res.text();
+        // Status only: the body holds the session tokens.
         console.log('Backend response status:', res.status);
-        console.log('Backend response text:', text.substring(0, 500));
 
         let data;
         try {
@@ -80,17 +81,16 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        const response = NextResponse.json(data, { status: res.status });
+        // The refresh token goes in an httpOnly cookie only; the page never needs it.
+        const response = NextResponse.json(res.ok ? withoutRefreshToken(data) : data, { status: res.status });
         if (res.ok) {
             const accessToken = extractAccessToken(data);
             if (accessToken) {
-                response.cookies.set('helix-session', accessToken, {
-                    httpOnly: true,
-                    secure: process.env.NODE_ENV === 'production',
-                    sameSite: 'lax',
-                    path: '/',
-                    maxAge: 60 * 60 * 8,
-                });
+                response.cookies.set('helix-session', accessToken, sessionCookie());
+                // Lets the proxy renew the access token (about 30 minutes) while the admin keeps working.
+                const refreshToken = refreshTokenFrom(data);
+                if (refreshToken) response.cookies.set(REFRESH_COOKIE, refreshToken, sessionCookie());
+                else response.cookies.delete(REFRESH_COOKIE);
             }
 
             const facilityId = extractFacilityIdFromPayload(data);
