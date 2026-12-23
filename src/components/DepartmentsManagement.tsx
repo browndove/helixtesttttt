@@ -6,8 +6,6 @@ import { DEPARTMENT_DESCRIPTION_MAX_LENGTH, DEPARTMENT_NAME_MAX_LENGTH, UNIT_DES
 import {
     parseCareUnit,
     parseCareUnits,
-    unitCapacityLabel,
-    unitIsUnmapped,
     type CareUnit,
 } from '@/lib/care-units';
 import CustomSelect from '@/components/CustomSelect';
@@ -20,6 +18,8 @@ import './departments/department-units.css';
 import { fetchAllStaffPayload, STAFF_CACHE_LIST_KEY } from '@/lib/fetch-all-staff';
 import { parseStaffWorkstations } from '@/lib/staff-workstations';
 import MoveWorkstationDialog, { type MoveResult, type MoveTarget } from './departments/MoveWorkstationDialog';
+import UnitBedsPanel from './departments/UnitBedsPanel';
+import WorkstationPeople from './departments/WorkstationPeople';
 import { FACILITY_PRODUCT_EVENT, readCachedFacilityProduct, type FacilityProduct } from '@/lib/facility-product';
 import {
     GENDER_RESTRICTIONS,
@@ -110,15 +110,6 @@ const UNIT_TYPE_FILTER_OPTIONS = [
 ];
 
 const UNIT_FILTER_SELECT_STYLE: React.CSSProperties = { width: 172, height: 38, fontSize: 13 };
-
-function unitBedsSummary(unit: UnitItem): string {
-    if (unitIsUnmapped(unit)) return 'Unmapped';
-    const total = unit.bed_count || 0;
-    const available = unit.available_count || 0;
-    const rooms = unit.room_count || unit.rooms?.length || 0;
-    const roomBit = rooms > 0 ? `${rooms} room${rooms === 1 ? '' : 's'} · ` : '';
-    return `${roomBit}${total} bed${total === 1 ? '' : 's'} · ${available} free`;
-}
 
 function withTypedOption(options: { label: string; value: string }[], current: string) {
     const typed = current.trim();
@@ -497,6 +488,25 @@ export default function DepartmentsManagement() {
         setEditingUnit(unitId);
         setActiveTab('units');
     };
+
+    // A link from elsewhere (the back button in Scheduling → Schedulers) opens one unit or
+    // department: /departments?unit={id} or ?department={id}. The query is dropped once read.
+    useEffect(() => {
+        const query = new URLSearchParams(window.location.search);
+        const unitId = query.get('unit');
+        const deptId = query.get('department');
+        if (!unitId && !deptId) return;
+        if (unitId) {
+            setShowAddUnit(false);
+            setEditingUnit(unitId);
+            setActiveTab('units');
+        } else if (deptId) {
+            setActiveTab('departments');
+            setEditingDept(deptId);
+            setDeptOpen(true);
+        }
+        window.history.replaceState(null, '', window.location.pathname);
+    }, []);
 
     // A menu from one section shouldn't stay open over the other.
     useEffect(() => { setRowMenu(null); }, [activeTab]);
@@ -2002,9 +2012,12 @@ export default function DepartmentsManagement() {
                                 ) : editUnit ? (
                                     <div className="fade-in" key={editUnit.id} style={{ minWidth: 0, maxWidth: '100%' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
-                                            <div style={{ flex: 1, minWidth: 0 }}>
-                                                <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>{editUnit.name}</h2>
-                                                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '6px 0 0' }}>Edit unit/workstation details</p>
+                                            <div className="wp-pagehead">
+                                                <span className="sd-panel__icon"><span className="material-icons-round" style={{ fontSize: 20 }} aria-hidden>{editUnit.has_inpatient_beds === false ? 'workspaces' : 'local_hospital'}</span></span>
+                                                <div>
+                                                    <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>{editUnit.name}</h2>
+                                                    <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '4px 0 0' }}>Details, people and who schedules this unit/workstation</p>
+                                                </div>
                                             </div>
                                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                                             <button
@@ -2026,6 +2039,9 @@ export default function DepartmentsManagement() {
                                             </div>
                                         </div>
 
+                                        {/* Details and beds on the left, the unit's people on the right (one column when narrow). */}
+                                        <div className="wp-cols-wrap"><div className="wp-cols">
+                                        <div className="wp-col">
                                         <div className="card" style={{ padding: '16px 18px', margin: 0, background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', opacity: unitDetailLoading ? 0.88 : 1, transition: 'opacity 0.15s', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
                                                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Unit/workstation details</div>
@@ -2216,157 +2232,18 @@ export default function DepartmentsManagement() {
                                                 </button>
                                             </div>
                                         </div>
-
-                                        <div
-                                            style={{
-                                                padding: '18px 18px 16px',
-                                                margin: '16px 0 0',
-                                                background: 'linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%)',
-                                                border: '1px solid rgba(15, 23, 42, 0.06)',
-                                                borderRadius: 16,
-                                                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.95), 0 1px 2px rgba(15,23,42,0.04), 0 14px 32px -16px rgba(15,23,42,0.16)',
-                                                minWidth: 0,
-                                                maxWidth: '100%',
-                                            }}
-                                        >
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
-                                                <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Beds & rooms</div>
-                                                <span style={{
-                                                    fontSize: 11.5,
-                                                    fontWeight: 650,
-                                                    padding: '4px 10px',
-                                                    borderRadius: 999,
-                                                    background: unitIsUnmapped(editUnit) ? '#F1F5F9' : 'rgba(255,255,255,0.9)',
-                                                    color: unitIsUnmapped(editUnit) ? '#64748B' : (editUnit.capacity_color || '#475569'),
-                                                    boxShadow: unitIsUnmapped(editUnit)
-                                                        ? 'none'
-                                                        : 'inset 0 1px 0 rgba(255,255,255,0.9), 0 1px 2px rgba(15,23,42,0.06), 0 6px 14px -8px rgba(15,23,42,0.18)',
-                                                    border: '1px solid rgba(15, 23, 42, 0.06)',
-                                                }}>
-                                                    {unitIsUnmapped(editUnit)
-                                                        ? 'Unmapped'
-                                                        : [
-                                                            unitCapacityLabel(editUnit),
-                                                            typeof editUnit.occupancy_percent === 'number' ? `${Math.round(editUnit.occupancy_percent)}% occupied` : '',
-                                                        ].filter(Boolean).join(' · ') || unitBedsSummary(editUnit)}
-                                                </span>
-                                            </div>
-                                            {unitIsUnmapped(editUnit) ? (
-                                                <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                                                    No rooms or beds mapped yet. Add them in Bed management.
-                                                </div>
-                                            ) : (
-                                                <>
-                                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 12, marginBottom: (editUnit.rooms?.length || 0) ? 16 : 0, paddingTop: 2 }}>
-                                                        {[
-                                                            { label: 'Total', value: String(editUnit.bed_count || 0), color: '#0F172A', dot: '#94A3B8', float: false },
-                                                            { label: 'Available', value: String(editUnit.available_count || 0), color: '#059669', dot: '#10B981', float: true },
-                                                            { label: 'Occupied', value: String(editUnit.occupied_count || 0), color: '#1D4ED8', dot: '#3B82F6', float: false },
-                                                            { label: 'Out of service', value: String(editUnit.blocked_count || 0), color: '#64748B', dot: '#94A3B8', float: false },
-                                                            ...(typeof editUnit.patient_count === 'number'
-                                                                ? [{ label: 'Patients', value: String(editUnit.patient_count), color: '#0F172A', dot: '#64748B', float: false }]
-                                                                : []),
-                                                        ].map(stat => (
-                                                            <div
-                                                                key={stat.label}
-                                                                style={{
-                                                                    background: '#FFFFFF',
-                                                                    border: '1px solid rgba(15, 23, 42, 0.06)',
-                                                                    borderRadius: 14,
-                                                                    padding: '12px 14px 11px',
-                                                                    minWidth: 0,
-                                                                    transform: stat.float ? 'translateY(-3px)' : undefined,
-                                                                    boxShadow: stat.float
-                                                                        ? 'inset 0 1px 0 #fff, 0 2px 4px rgba(15,23,42,0.04), 0 16px 32px -14px rgba(15,23,42,0.18), 0 28px 48px -24px rgba(15,23,42,0.14)'
-                                                                        : 'inset 0 1px 0 rgba(255,255,255,0.9), 0 1px 2px rgba(15,23,42,0.05), 0 10px 22px -12px rgba(15,23,42,0.12)',
-                                                                }}
-                                                            >
-                                                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 }}>
-                                                                    <span
-                                                                        aria-hidden
-                                                                        style={{
-                                                                            width: 7,
-                                                                            height: 7,
-                                                                            borderRadius: '50%',
-                                                                            background: stat.dot,
-                                                                            boxShadow: `0 0 0 3px ${stat.dot}22`,
-                                                                            flexShrink: 0,
-                                                                        }}
-                                                                    />
-                                                                    <div style={{ fontSize: 10.5, fontWeight: 650, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                                                        {stat.label}
-                                                                    </div>
-                                                                </div>
-                                                                <div style={{
-                                                                    fontSize: 28,
-                                                                    fontWeight: 650,
-                                                                    color: stat.color,
-                                                                    lineHeight: 1,
-                                                                    letterSpacing: '-0.03em',
-                                                                    fontVariantNumeric: 'tabular-nums',
-                                                                    textShadow: '0 1px 1px rgba(15,23,42,0.06)',
-                                                                }}>
-                                                                    {stat.value}
-                                                                </div>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                    {(editUnit.rooms?.length || 0) > 0 ? (
-                                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                                            {editUnit.rooms.map(room => (
-                                                                <div
-                                                                    key={room.id}
-                                                                    style={{
-                                                                        padding: '13px 14px',
-                                                                        background: '#FFFFFF',
-                                                                        border: '1px solid rgba(15, 23, 42, 0.06)',
-                                                                        borderRadius: 14,
-                                                                        minWidth: 0,
-                                                                        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.9), 0 1px 2px rgba(15,23,42,0.04), 0 8px 18px -12px rgba(15,23,42,0.12)',
-                                                                    }}
-                                                                >
-                                                                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
-                                                                        <div style={{ minWidth: 0 }}>
-                                                                            <div style={{ fontSize: 13.5, fontWeight: 650, color: '#0F172A' }}>
-                                                                                Room {room.number}{room.name ? ` · ${room.name}` : ''}
-                                                                            </div>
-                                                                            <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 3 }}>
-                                                                                {room.bed_count} bed{room.bed_count === 1 ? '' : 's'}
-                                                                            </div>
-                                                                        </div>
-                                                                        <div style={{ display: 'flex', gap: 10, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                                                                            {[
-                                                                                { label: 'available', value: room.available_count, color: '#059669', bg: '#ECFDF5' },
-                                                                                { label: 'occupied', value: room.occupied_count, color: '#1D4ED8', bg: '#EFF6FF' },
-                                                                                { label: 'out of service', value: room.blocked_count, color: '#64748B', bg: '#F8FAFC' },
-                                                                            ].map(chip => (
-                                                                                <span
-                                                                                    key={chip.label}
-                                                                                    style={{
-                                                                                        fontSize: 11.5,
-                                                                                        fontWeight: 650,
-                                                                                        fontVariantNumeric: 'tabular-nums',
-                                                                                        whiteSpace: 'nowrap',
-                                                                                        color: chip.color,
-                                                                                        background: chip.bg,
-                                                                                        border: '1px solid rgba(15, 23, 42, 0.05)',
-                                                                                        borderRadius: 999,
-                                                                                        padding: '4px 9px',
-                                                                                        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.8), 0 1px 2px rgba(15,23,42,0.04)',
-                                                                                    }}
-                                                                                >
-                                                                                    {chip.value} {chip.label}
-                                                                                </span>
-                                                                            ))}
-                                                                        </div>
-                                                                    </div>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    ) : null}
-                                                </>
-                                            )}
+                                        <UnitBedsPanel unit={editUnit} />
                                         </div>
+                                        <WorkstationPeople
+                                            key={editUnit.id}
+                                            unitId={editUnit.id}
+                                            name={editUnit.name}
+                                            kind="unit"
+                                            hasRoster={editUnit.workstation_type !== 'other'}
+                                            managerWorkstationId={editUnit.id}
+                                            onNotify={showToast}
+                                        />
+                                        </div></div>
                                     </div>
                                 ) : null}
                             </section>
@@ -2582,9 +2459,12 @@ export default function DepartmentsManagement() {
                             <section style={{ minHeight: 0, overflowY: 'auto', padding: '20px 24px 28px', minWidth: 0, background: 'var(--surface-card)' }}>
                                     <div className="fade-in" key={editDept.id} style={{ minWidth: 0, maxWidth: '100%' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
-                                            <div style={{ flex: 1, minWidth: 0 }}>
-                                                <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>{editDept.name}</h2>
-                                                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '6px 0 0' }}>Edit department details</p>
+                                            <div className="wp-pagehead">
+                                                <span className="sd-panel__icon"><span className="material-icons-round" style={{ fontSize: 20 }} aria-hidden>domain</span></span>
+                                                <div>
+                                                    <h2 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>{editDept.name}</h2>
+                                                    <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '4px 0 0' }}>Details, people and who schedules this department</p>
+                                                </div>
                                             </div>
                                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                                             <button
@@ -2606,7 +2486,10 @@ export default function DepartmentsManagement() {
                                             </div>
                                         </div>
 
-                                        <div className="card" style={{ padding: '16px 18px', margin: '0 0 24px', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', opacity: detailLoading ? 0.88 : 1, transition: 'opacity 0.15s', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
+                                        {/* Details and linked units on the left, the department's people on the right (one column when narrow). */}
+                                        <div className="wp-cols-wrap"><div className="wp-cols">
+                                        <div className="wp-col">
+                                        <div className="card" style={{ padding: '16px 18px', margin: 0, background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', opacity: detailLoading ? 0.88 : 1, transition: 'opacity 0.15s', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
                                                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Department details</div>
                                                 {detailLoading ? (
@@ -2667,7 +2550,6 @@ export default function DepartmentsManagement() {
                                                 </button>
                                             </div>
                                         </div>
-
                                         <div className="card" style={{ padding: '16px 18px', margin: 0, background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
                                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
                                                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Department units/workstations</div>
@@ -2700,6 +2582,17 @@ export default function DepartmentsManagement() {
                                                 ) : null}
                                             </div>
                                         </div>
+                                        </div>
+                                        <WorkstationPeople
+                                            key={editDept.id}
+                                            departmentId={editDept.id}
+                                            name={editDept.name}
+                                            kind="department"
+                                            hasRoster={false}
+                                            managerWorkstationId={editDept.workstation_id}
+                                            onNotify={showToast}
+                                        />
+                                        </div></div>
 
                                     </div>
                             </section>

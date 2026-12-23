@@ -1,0 +1,122 @@
+/* The people card on a unit's or department's page. Builds on scheduling/schedulers.css (sd-*). */
+
+/* Details on the left, people on the right; one column when the page is narrow. */
+.wp-cols-wrap { container-type: inline-size; container-name: wpcols; min-width: 0; }
+.wp-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.wp-cols > * { min-width: 0; }
+.wp-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.wp-col > * { min-width: 0; }
+@container wpcols (max-width: 940px) {
+  .wp-cols { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Page heading with the workstation's icon. */
+/* Wide enough to keep the name readable: the buttons drop below it when there isn't room. */
+.wp-pagehead { flex: 1 1 320px; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.wp-pagehead > div { min-width: 0; }
+
+/* The card: the Schedulers tab's panel, sized for this page. */
+.wp { container-type: inline-size; container-name: sd; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 10px 28px -18px rgba(16, 24, 40, 0.18); }
+.wp .sd-panel__body { gap: 16px; }
+.wp .settings-pill-group { padding: 2px; }
+.wp .settings-pill { padding: 5px 12px; font-size: 12px; }
+
+/* Team: faces with a name and job title. */
+.wp-team { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 6px; }
+.wp-team.is-all { max-height: 296px; overflow-y: auto; padding-right: 2px; }
+.wp-team > li { min-width: 0; }
+.wp-member {
+  display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%; padding: 7px 10px 7px 7px;
+  border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border-subtle); font: inherit; text-align: left;
+}
+li.wp-member { transition: border-color 0.15s, background 0.15s; }
+li.wp-member:hover { background: #fff; border-color: var(--border-default); }
+.wp-member__face { position: relative; flex-shrink: 0; display: inline-grid; }
+.wp-member__face .sd-avatar { box-shadow: 0 0 0 2px #fff; }
+.wp-badge {
+  position: absolute; right: -4px; bottom: -3px; width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center;
+  color: #fff; box-shadow: 0 0 0 2px #fff;
+}
+.wp-badge--signup { background: var(--success); }
+.wp-badge--assigned { background: var(--info); }
+.wp-member__text { display: grid; min-width: 0; }
+.wp-member__name { font-size: 12.5px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-member__job { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-member--more { cursor: pointer; background: #fff; border-style: dashed; border-color: var(--border-strong); }
+.wp-member--more:hover { border-color: var(--helix-primary); }
+.wp-more { flex-shrink: 0; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--helix-primary); background: rgba(30, 58, 95, 0.08); }
+.wp-member--ghost { pointer-events: none; }
+.wp-ghost-avatar { width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; }
+.wp-ghost-line { height: 12px; flex: 1; border-radius: 6px; }
+
+.wp-quiet { display: flex; align-items: center; gap: 8px; padding: 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.45; color: var(--text-muted); background: var(--surface-2); border: 1px dashed var(--border-default); }
+.wp-quiet > .material-icons-round { flex-shrink: 0; color: var(--text-disabled); }
+.wp-quiet > span:not(.material-icons-round) { flex: 1; min-width: 0; }
+
+/* Rooms that have their own scheduler. */
+.wp-rooms { margin-top: 10px; border: 1px dashed var(--border-default); border-radius: 10px; background: var(--surface-2); overflow: hidden; }
+.wp-rooms__head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 11.5px; font-weight: 600; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle); }
+.wp-room { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 12.5px; }
+.wp-room + .wp-room { border-top: 1px solid var(--border-subtle); }
+.wp-room > .material-icons-round { color: var(--text-muted); }
+.wp-room__name { font-weight: 600; color: var(--text-primary); white-space: nowrap; }
+.wp-room__who { flex: 1; min-width: 0; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ── Beds and rooms (UnitBedsPanel) ─────────────────────────── */
+.ub { container-type: inline-size; container-name: ub; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 10px 28px -18px rgba(16, 24, 40, 0.18); }
+.ub .sd-panel__head { border-radius: 12px 12px 0 0; }
+.ub .ub-link { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.ub .ub-link:hover { text-decoration: underline; }
+
+.ub-kpis { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(var(--ub-n, 3), minmax(0, 1fr)); border-bottom: 1px solid var(--border-subtle); }
+.ub-kpis .sd-kpi--hero { background: transparent; }
+.ub-kpi--none .sd-kpi__value { color: var(--text-muted); }
+.ub-kpis:last-child { border-bottom: none; }
+
+.ub-key { display: inline-block; width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+.ub-key--occupied { background: var(--info); }
+.ub-key--available { background: var(--success); }
+.ub-key--blocked { background: repeating-linear-gradient(135deg, #b6bec9 0 2px, #dfe3e9 2px 4px); }
+
+.ub-body { padding: 14px 18px 18px; }
+.ub-legend { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 2px 14px; font-size: 11.5px; color: var(--text-muted); }
+.ub-legend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+
+.ub-rooms { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-default); border-radius: 10px; overflow: hidden; }
+.ub-room { display: flex; align-items: center; gap: 12px; padding: 10px 12px; transition: background 0.12s; }
+.ub-room + .ub-room { border-top: 1px solid var(--border-subtle); }
+.ub-room:hover { background: var(--surface-hover); }
+.ub-room__text { display: grid; min-width: 0; flex: 0 1 220px; }
+.ub-room__name { font-size: 13px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ub-room__sub { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ub-room__tags { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+/* One mark per bed. */
+.ub-marks { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.ub-mark { display: inline-block; width: 18px; height: 12px; border-radius: 4px; }
+.ub-mark--occupied { background: var(--info); }
+.ub-mark--available { background: var(--success-bg); box-shadow: inset 0 0 0 1.5px var(--success); }
+.ub-mark--blocked { background: repeating-linear-gradient(135deg, #b6bec9 0 2px, #e3e7ec 2px 4px); }
+.ub-bar { flex: 1; min-width: 60px; display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--surface-3); }
+.ub-bar > span + span { box-shadow: -1px 0 0 #fff; }
+.ub-bar__occupied { background: var(--info); }
+.ub-bar__available { background: var(--success); }
+.ub-bar__blocked { background: #b6bec9; }
+
+@container ub (max-width: 760px) {
+  .ub-kpis { grid-template-columns: repeat(var(--ub-n, 3), minmax(0, 1fr)); }
+  .ub-kpis .sd-kpi--hero { grid-column: 1 / -1; }
+  .ub-kpis .sd-kpi:not(.sd-kpi--hero) { border-top: 1px solid var(--border-subtle); padding: 12px 14px 14px; }
+  .ub-kpis .sd-kpi--hero + .sd-kpi { border-left: none; }
+  .ub-kpis .sd-kpi__value { font-size: 24px; }
+  .ub-legend { display: none; }
+  .ub-room__text { flex: 0 1 150px; }
+}
+@container ub (max-width: 460px) {
+  .ub-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ub-kpis .sd-kpi:nth-child(2n) { border-left: none; }
+  .ub .sd-panel__status .ub-link { display: none; }
+  .ub-room { flex-wrap: wrap; }
+  .ub-room__text { flex: 1 1 140px; }
+  .ub-marks, .ub-bar { order: 3; flex: 1 1 100%; }
+}
