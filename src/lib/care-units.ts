@@ -31,6 +31,8 @@ export type CareUnit = {
     has_inpatient_beds: boolean;
     /** beds / roster_only = Primary Work Stations; other = Other Departments. Missing on older backends. */
     workstation_type?: 'beds' | 'roster_only' | 'other';
+    /** Each room has its own roster (the setup question "Do the rooms here need separate rosters?"). */
+    separate_room_rosters?: boolean;
     patient_count?: number;
     room_count: number;
     /** Total mapped beds (API `total`). */
@@ -150,6 +152,7 @@ export function parseCareUnit(raw: unknown): CareUnit | null {
         ...(rec.workstation_type === 'beds' || rec.workstation_type === 'roster_only' || rec.workstation_type === 'other'
             ? { workstation_type: rec.workstation_type }
             : {}),
+        ...(typeof rec.separate_room_rosters === 'boolean' ? { separate_room_rosters: rec.separate_room_rosters } : {}),
         ...(Number.isFinite(patientCount) ? { patient_count: patientCount } : {}),
         room_count: roomCount,
         bed_count: bedCount || rooms.reduce((sum, room) => sum + room.bed_count, 0),

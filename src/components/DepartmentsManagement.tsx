@@ -189,8 +189,49 @@ function unitRoomsForApi(separateRosters: boolean, roomNames: string[]): Record<
     };
 }
 
+/** The Yes / No answer to a set-up question. */
+function YesNo({ value, onChange, disabled, labelledBy }: {
+    value: boolean;
+    onChange: (next: boolean) => void;
+    disabled?: boolean;
+    labelledBy: string;
+}) {
+    return (
+        <div className="settings-pill-group" role="radiogroup" aria-labelledby={labelledBy}>
+            {([true, false] as const).map(option => (
+                <button
+                    key={String(option)}
+                    type="button"
+                    role="radio"
+                    aria-checked={value === option}
+                    className={`settings-pill${value === option ? ' active' : ''}`}
+                    disabled={disabled}
+                    onClick={() => onChange(option)}
+                >
+                    {option ? 'Yes' : 'No'}
+                </button>
+            ))}
+        </div>
+    );
+}
+
 /** Separate room rosters only make sense with at least this many rooms. */
 const MIN_SEPARATE_ROSTER_ROOMS = 2;
+
+/** A workstation with more saved rooms than this folds its room list in the edit form. */
+const ROOMS_FOLD_OVER = 12;
+/** How many rooms a folded list shows before "Show all". */
+const ROOMS_FOLDED_SHOWN = 8;
+
+/** A room row in the edit form: `id` is '' for one not saved yet; `original` is the saved name. */
+type RosterRoomDraft = { id: string; name: string; original: string; beds: number; remove?: boolean };
+
+function rosterRoomDrafts(unit: Partial<CareUnit>): RosterRoomDraft[] {
+    return (unit.rooms || []).map(room => {
+        const name = (room.number || room.name || '').trim();
+        return { id: room.id, name, original: name, beds: room.bed_count || 0 };
+    });
+}
 
 /**
  * Makes sure every listed room exists under the unit. Create routes may ignore `rooms`, so
@@ -381,6 +422,11 @@ export default function DepartmentsManagement() {
     const [unitDetailBuilding, setUnitDetailBuilding] = useState('');
     const [unitDetailFloor, setUnitDetailFloor] = useState('');
     const [unitDetailHasInpatientBeds, setUnitDetailHasInpatientBeds] = useState(true);
+    /** The setup question "Do the rooms here need separate rosters?", and the rooms, while editing. */
+    const [unitDetailSeparateRosters, setUnitDetailSeparateRosters] = useState(false);
+    const [unitDetailRooms, setUnitDetailRooms] = useState<RosterRoomDraft[]>([]);
+    const [unitRoomsShowAll, setUnitRoomsShowAll] = useState(false);
+    const [unitRoomFilter, setUnitRoomFilter] = useState('');
     const [unitDetailLoading, setUnitDetailLoading] = useState(false);
     const [savingUnitDetails, setSavingUnitDetails] = useState(false);
     const [deleteInProgress, setDeleteInProgress] = useState(false);
@@ -723,6 +769,8 @@ export default function DepartmentsManagement() {
         setUnitDetailType(optionalFromApi(unit.type));
         setUnitDetailGender(unit.gender_restriction || '');
         setUnitDetailHasInpatientBeds(unit.has_inpatient_beds !== false);
+        setUnitDetailSeparateRosters(unit.separate_room_rosters === true);
+        setUnitDetailRooms(rosterRoomDrafts(unit));
         const loc = locationFromUnit({
             block_id: unit.block_id,
             block_name: unit.block_name,
@@ -739,6 +787,8 @@ export default function DepartmentsManagement() {
             setUnitDetailLoading(false);
             return;
         }
+        setUnitRoomsShowAll(false);
+        setUnitRoomFilter('');
         const local = unitsRef.current.find(u => u.id === editingUnit);
         if (local) applyUnitDetail(local);
         const ac = new AbortController();
@@ -1217,6 +1267,22 @@ export default function DepartmentsManagement() {
             showToast('Floor is required');
             return;
         }
+        const keptRooms = unitDetailRooms.filter(room => !room.remove && room.name.trim());
+        if (unitDetailSeparateRosters) {
+            if (keptRooms.length < MIN_SEPARATE_ROSTER_ROOMS) {
+                showToast(`List at least ${MIN_SEPARATE_ROSTER_ROOMS} rooms, or choose No for separate rosters`);
+                return;
+            }
+            const seen = new Set<string>();
+            for (const room of keptRooms) {
+                const key = room.name.trim().toLowerCase();
+                if (seen.has(key)) {
+                    showToast(`Room "${room.name.trim()}" is listed twice`);
+                    return;
+                }
+                seen.add(key);
+            }
+        }
         const descTrimmed = unitDetailDescription.trim();
         setSavingUnitDetails(true);
         try {
@@ -1277,6 +1343,10 @@ export default function DepartmentsManagement() {
                     gender_restriction: unitDetailGender,
                     floor_id: floorId,
                     has_inpatient_beds: unitDetailHasInpatientBeds,
+                    // Sent only when the answer changed, so an ordinary edit sends what it always has.
+                    ...(unitDetailSeparateRosters !== (u.separate_room_rosters === true)
+                        ? { separate_room_rosters: unitDetailSeparateRosters }
+                        : {}),
                     ...(u.department_id ? { department_id: u.department_id } : {}),
                 }),
             });
@@ -1362,6 +1432,49 @@ export default function DepartmentsManagement() {
             );
             setUnitDetailBuilding(blockId);
             setUnitDetailFloor(floorName);
+
+            // Rooms: only touched while each room has its own roster.
+            const roomProblems: string[] = [];
+            if (unitDetailSeparateRosters) {
+                for (const room of unitDetailRooms) {
+                    const name = room.name.trim();
+                    try {
+                        if (room.id && room.remove) {
+                            const del = await fetch(API_ENDPOINTS.ROOM(room.id), { method: 'DELETE', credentials: 'include' });
+                            if (!del.ok && del.status !== 404) roomProblems.push(`remove ${room.original}`);
+                        } else if (room.id && name && name !== room.original) {
+                            const put = await fetch(API_ENDPOINTS.ROOM(room.id), {
+                                method: 'PUT',
+                                credentials: 'include',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ number: name }),
+                            });
+                            if (!put.ok) roomProblems.push(`rename ${room.original}`);
+                        }
+                    } catch {
+                        roomProblems.push(room.remove ? `remove ${room.original}` : `rename ${room.original}`);
+                    }
+                }
+                const added = unitDetailRooms.filter(room => !room.id && !room.remove && room.name.trim()).map(room => room.name.trim());
+                for (const name of await ensureUnitRooms(u.id, added)) roomProblems.push(`add ${name}`);
+            }
+            // Read the unit back so the form and the table show what was actually saved.
+            try {
+                const fresh = await fetch(`/api/proxy/units/${u.id}`, { credentials: 'include' });
+                const freshUnit = fresh.ok ? parseCareUnit(await fresh.json()) : null;
+                if (freshUnit) {
+                    setUnits(prev => prev.map(x => (x.id === u.id ? { ...x, ...freshUnit } : x)));
+                    setUnitDetailSeparateRosters(freshUnit.separate_room_rosters === true);
+                    setUnitDetailRooms(rosterRoomDrafts(freshUnit));
+                } else {
+                    setUnits(prev => prev.map(x => (x.id === u.id ? { ...x, separate_room_rosters: unitDetailSeparateRosters } : x)));
+                }
+            } catch { /* the saved values stay on screen */ }
+            if (roomProblems.length) {
+                showToast(`Saved, but some rooms could not be changed: ${roomProblems.join(', ')}`);
+                void loadLayoutBlocks();
+                return;
+            }
             showToast('Unit/workstation updated');
             void loadLayoutBlocks();
         } catch (err) {
@@ -1533,9 +1646,56 @@ export default function DepartmentsManagement() {
             || unitDetailType.trim() !== optionalFromApi(editUnit.type)
             || unitDetailGender !== (editUnit.gender_restriction || '')
             || unitDetailHasInpatientBeds !== (editUnit.has_inpatient_beds !== false)
+            || unitDetailSeparateRosters !== (editUnit.separate_room_rosters === true)
+            || (unitDetailSeparateRosters && unitDetailRooms.some(room => (
+                room.id ? room.remove || room.name.trim() !== room.original : !!room.name.trim()
+            )))
             || buildingKey(unitDetailBuilding) !== buildingKey(editUnitLocation.building)
             || unitDetailFloor.trim().toLowerCase() !== editUnitLocation.floor.trim().toLowerCase()),
     );
+
+    // Rooms in the edit form: what a save would add, rename and remove.
+    const unitRoomState = (room: RosterRoomDraft): '' | 'new' | 'renamed' | 'removed' => (
+        room.remove ? 'removed' : !room.id ? 'new' : room.name.trim() !== room.original ? 'renamed' : ''
+    );
+    const unitRoomsKept = unitDetailRooms.filter(room => !room.remove && room.name.trim()).length;
+    const unitRoomsAdded = unitDetailRooms.filter(room => !room.id && room.name.trim()).length;
+    const unitRoomsRenamed = unitDetailRooms.filter(room => unitRoomState(room) === 'renamed').length;
+    const unitRoomsRemoved = unitDetailRooms.filter(room => unitRoomState(room) === 'removed').length;
+    const unitRoomsShort = unitRoomsKept < MIN_SEPARATE_ROSTER_ROOMS;
+
+    // A long list folds to its first few rooms, and opens into a scrolling list with a search.
+    // Saved rooms decide whether it's long, so adding one never folds the list mid-edit.
+    const unitRoomsLong = unitDetailRooms.filter(room => room.id).length > ROOMS_FOLD_OVER;
+    const unitRoomQuery = unitRoomsLong ? unitRoomFilter.trim().toLowerCase() : '';
+    const unitRoomsFolded = unitRoomsLong && !unitRoomsShowAll && !unitRoomQuery;
+    const unitRoomsVisible = unitDetailRooms
+        .map((room, index) => ({ room, index }))
+        .filter(({ room, index }) => {
+            // A room being added always shows. A saved one is found by its saved name too, so it
+            // doesn't drop out of the results while it's being renamed.
+            if (unitRoomQuery) {
+                return !room.id
+                    || room.original.toLowerCase().includes(unitRoomQuery)
+                    || room.name.toLowerCase().includes(unitRoomQuery);
+            }
+            // Folded: the first few, plus any with an edit waiting to be saved.
+            if (unitRoomsFolded) return index < ROOMS_FOLDED_SHOWN || unitRoomState(room) !== '';
+            return true;
+        });
+    const unitRoomsHidden = unitDetailRooms.length - unitRoomsVisible.length;
+    const unitDetailBusy = unitDetailLoading || savingUnitDetails;
+
+    /** Adds a blank room and puts the cursor in it; a blank one already at the end is reused. */
+    const addUnitDetailRoom = () => {
+        const last = unitDetailRooms[unitDetailRooms.length - 1];
+        const reuse = Boolean(last && !last.id && !last.name.trim());
+        const at = reuse ? unitDetailRooms.length - 1 : unitDetailRooms.length;
+        if (!reuse) setUnitDetailRooms(prev => [...prev, { id: '', name: '', original: '', beds: 0 }]);
+        requestAnimationFrame(() => {
+            document.querySelector<HTMLInputElement>(`[data-ud-room="${at}"]`)?.focus();
+        });
+    };
 
     if (loading) {
         const shimmer = {
@@ -2042,34 +2202,67 @@ export default function DepartmentsManagement() {
                                         {/* Details and beds on the left, the unit's people on the right (one column when narrow). */}
                                         <div className="wp-cols-wrap"><div className="wp-cols">
                                         <div className="wp-col">
-                                        <div className="card" style={{ padding: '16px 18px', margin: 0, background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', opacity: unitDetailLoading ? 0.88 : 1, transition: 'opacity 0.15s', minWidth: 0, maxWidth: '100%', overflow: 'hidden' }}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                                                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Unit/workstation details</div>
-                                                {unitDetailLoading ? (
-                                                    <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                        <span className="material-icons-round" style={{ fontSize: 14 }}>hourglass_empty</span>
-                                                        Loading…
-                                                    </span>
-                                                ) : null}
-                                            </div>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
-                                                <label className="label" htmlFor="unit-detail-name" style={{ marginBottom: 0 }}>Name</label>
-                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
-                                                    {unitDetailName.length}/{DEPARTMENT_NAME_MAX_LENGTH}
-                                                </span>
-                                            </div>
-                                            <input
-                                                id="unit-detail-name"
-                                                className="input"
-                                                value={unitDetailName}
-                                                maxLength={DEPARTMENT_NAME_MAX_LENGTH}
-                                                disabled={unitDetailLoading || savingUnitDetails}
-                                                onChange={e => setUnitDetailName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
-                                                style={{ fontSize: 13, marginBottom: 12, boxSizing: 'border-box' }}
-                                            />
-                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginBottom: 12 }}>
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 6, display: 'block' }}>Building / block</span>
+                                        <section
+                                            className={`sd-panel ud${unitDetailLoading ? ' is-loading' : ''}`}
+                                            aria-label={`Details of ${editUnit.name}`}
+                                            aria-busy={unitDetailLoading || undefined}
+                                        >
+                                            <header className="sd-panel__head">
+                                                <span className="sd-panel__icon"><span className="material-icons-round" style={{ fontSize: 20 }} aria-hidden>tune</span></span>
+                                                <div className="sd-panel__title">
+                                                    <h3>Details</h3>
+                                                    <p>
+                                                        {editUnit.workstation_type === 'other' ? 'Other department' : (
+                                                            <>
+                                                                {editUnit.has_inpatient_beds === false ? 'Roster only' : 'Unit with beds'}
+                                                                <span className="sd-sep">·</span>
+                                                                {editUnit.separate_room_rosters
+                                                                    ? `${editUnit.rooms?.length || editUnit.room_count || 0} room rosters`
+                                                                    : 'One roster'}
+                                                            </>
+                                                        )}
+                                                    </p>
+                                                </div>
+                                                {unitDetailLoading && (
+                                                    <div className="sd-panel__status">
+                                                        <span className="sd-pill sd-pill--plain">
+                                                            <span className="material-icons-round" style={{ fontSize: 14 }} aria-hidden>hourglass_empty</span>
+                                                            Loading…
+                                                        </span>
+                                                    </div>
+                                                )}
+                                            </header>
+
+                                            <div className="ud-fields">
+                                                <div className="ud-field ud-field--name">
+                                                    <label className="ud-label" htmlFor="unit-detail-name">
+                                                        <span>Name</span>
+                                                        <small>{unitDetailName.length}/{DEPARTMENT_NAME_MAX_LENGTH}</small>
+                                                    </label>
+                                                    <input
+                                                        id="unit-detail-name"
+                                                        className="input"
+                                                        value={unitDetailName}
+                                                        maxLength={DEPARTMENT_NAME_MAX_LENGTH}
+                                                        disabled={unitDetailBusy}
+                                                        onChange={e => setUnitDetailName(e.target.value.slice(0, DEPARTMENT_NAME_MAX_LENGTH))}
+                                                    />
+                                                </div>
+                                                <div className="ud-field ud-field--code">
+                                                    <label className="ud-label" htmlFor="unit-detail-code">
+                                                        <span>Unit code <span className="ud-optional">(optional)</span></span>
+                                                    </label>
+                                                    <input
+                                                        id="unit-detail-code"
+                                                        className="input"
+                                                        placeholder="e.g. ICU-2"
+                                                        value={unitDetailCode}
+                                                        disabled={unitDetailBusy}
+                                                        onChange={e => setUnitDetailCode(e.target.value)}
+                                                    />
+                                                </div>
+                                                <div className="ud-field">
+                                                    <span className="ud-label"><span>Building / block</span></span>
                                                     <CustomSelect
                                                         value={unitDetailBuilding}
                                                         onChange={next => {
@@ -2077,7 +2270,7 @@ export default function DepartmentsManagement() {
                                                             setUnitDetailBuilding(match ? match.id : next);
                                                             setUnitDetailFloor('');
                                                         }}
-                                                        disabled={unitDetailLoading || savingUnitDetails}
+                                                        disabled={unitDetailBusy}
                                                         options={(() => {
                                                             const listed = savedBuildings.map(block => ({ label: block.name, value: block.id }));
                                                             const typed = unitDetailBuilding.trim();
@@ -2091,17 +2284,17 @@ export default function DepartmentsManagement() {
                                                         customEntryTitle="Custom building"
                                                         customEntryHint="Not listed? Type here, then Enter."
                                                         customPlaceholder="Type building — Enter"
-                                                            customMaxLength={BUILDING_NAME_MAX_LENGTH}
+                                                        customMaxLength={BUILDING_NAME_MAX_LENGTH}
                                                         style={{ width: '100%', height: 40, fontSize: 13 }}
                                                         maxH={280}
                                                     />
                                                 </div>
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 6, display: 'block' }}>Floor</span>
+                                                <div className="ud-field">
+                                                    <span className="ud-label"><span>Floor</span></span>
                                                     <CustomSelect
                                                         value={unitDetailFloor}
                                                         onChange={setUnitDetailFloor}
-                                                        disabled={unitDetailLoading || savingUnitDetails || !unitDetailBuilding.trim()}
+                                                        disabled={unitDetailBusy || !unitDetailBuilding.trim()}
                                                         options={editBuildingFloorOptions}
                                                         placeholder={unitDetailBuilding.trim() ? 'Select a floor' : 'Select a building first'}
                                                         allowCustom
@@ -2112,25 +2305,14 @@ export default function DepartmentsManagement() {
                                                         maxH={280}
                                                     />
                                                 </div>
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 6, display: 'block' }}>Unit code</span>
-                                                    <input
-                                                        className="input"
-                                                        placeholder="Optional"
-                                                        value={unitDetailCode}
-                                                        disabled={unitDetailLoading || savingUnitDetails}
-                                                        onChange={e => setUnitDetailCode(e.target.value)}
-                                                        style={{ fontSize: 13, boxSizing: 'border-box', width: '100%' }}
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 6, display: 'block' }}>Unit type</span>
+                                                <div className="ud-field">
+                                                    <span className="ud-label"><span>Unit type <span className="ud-optional">(optional)</span></span></span>
                                                     <CustomSelect
                                                         value={unitDetailType}
                                                         onChange={setUnitDetailType}
-                                                        disabled={unitDetailLoading || savingUnitDetails}
+                                                        disabled={unitDetailBusy}
                                                         options={unitTypeOptions(unitDetailType)}
-                                                        placeholder="Optional"
+                                                        placeholder="Select a type"
                                                         allowCustom
                                                         allowClear
                                                         clearLabel="No type"
@@ -2141,8 +2323,8 @@ export default function DepartmentsManagement() {
                                                         maxH={280}
                                                     />
                                                 </div>
-                                                <div>
-                                                    <span className="label" style={{ marginBottom: 6, display: 'block' }}>Gender restriction</span>
+                                                <div className="ud-field">
+                                                    <span className="ud-label"><span>Gender restriction</span></span>
                                                     <CustomSelect
                                                         value={unitDetailGender}
                                                         onChange={value => {
@@ -2150,7 +2332,7 @@ export default function DepartmentsManagement() {
                                                             const match = matchedOption(value, choices);
                                                             setUnitDetailGender(match ? match.value : value);
                                                         }}
-                                                        disabled={unitDetailLoading || savingUnitDetails}
+                                                        disabled={unitDetailBusy}
                                                         options={withTypedOption(
                                                             GENDER_RESTRICTIONS.map(value => ({ label: genderLabel(value), value })),
                                                             unitDetailGender,
@@ -2164,74 +2346,237 @@ export default function DepartmentsManagement() {
                                                         maxH={240}
                                                     />
                                                 </div>
-                                                <div style={{ gridColumn: '1 / -1' }}>
-                                                    <label
-                                                        htmlFor="unit-detail-inpatient"
-                                                        style={{
-                                                            display: 'flex',
-                                                            alignItems: 'flex-start',
-                                                            gap: 10,
-                                                            padding: '12px 14px',
-                                                            borderRadius: 'var(--radius-md)',
-                                                            border: '1px solid var(--border-default)',
-                                                            background: 'var(--surface-card)',
-                                                            cursor: unitDetailLoading || savingUnitDetails ? 'not-allowed' : 'pointer',
-                                                            opacity: unitDetailLoading || savingUnitDetails ? 0.7 : 1,
-                                                        }}
-                                                    >
-                                                        <input
-                                                            id="unit-detail-inpatient"
-                                                            type="checkbox"
-                                                            checked={unitDetailHasInpatientBeds}
-                                                            disabled={unitDetailLoading || savingUnitDetails}
-                                                            onChange={e => setUnitDetailHasInpatientBeds(e.target.checked)}
-                                                            style={{ marginTop: 2, width: 16, height: 16, accentColor: 'var(--helix-primary)' }}
-                                                        />
-                                                        <span>
-                                                            <span className="label" style={{ display: 'block', marginBottom: 2 }}>Has inpatient beds</span>
-                                                            <span style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                                                                When off, this unit/workstation is hidden from bed management but still available for staffing and join requests.
-                                                            </span>
-                                                        </span>
+                                                <div className="ud-field ud-field--wide">
+                                                    <label className="ud-label" htmlFor="unit-detail-desc">
+                                                        <span>Description <span className="ud-optional">(optional)</span></span>
+                                                        <small>{unitDetailDescription.length}/{UNIT_DESCRIPTION_MAX_LENGTH}</small>
                                                     </label>
+                                                    <textarea
+                                                        id="unit-detail-desc"
+                                                        className="input"
+                                                        placeholder="What this unit is for, anything staff should know"
+                                                        value={unitDetailDescription}
+                                                        maxLength={UNIT_DESCRIPTION_MAX_LENGTH}
+                                                        disabled={unitDetailBusy}
+                                                        onChange={e => setUnitDetailDescription(e.target.value.slice(0, UNIT_DESCRIPTION_MAX_LENGTH))}
+                                                        rows={2}
+                                                    />
                                                 </div>
                                             </div>
-                                            <label className="label" htmlFor="unit-detail-desc" style={{ marginBottom: 6 }}>Description</label>
-                                            <textarea
-                                                id="unit-detail-desc"
-                                                className="input"
-                                                value={unitDetailDescription}
-                                                maxLength={UNIT_DESCRIPTION_MAX_LENGTH}
-                                                disabled={unitDetailLoading || savingUnitDetails}
-                                                onChange={e => setUnitDetailDescription(e.target.value.slice(0, UNIT_DESCRIPTION_MAX_LENGTH))}
-                                                rows={3}
-                                                style={{
-                                                    fontSize: 13,
-                                                    marginBottom: 8,
-                                                    minHeight: 72,
-                                                    resize: 'vertical',
-                                                    boxSizing: 'border-box',
-                                                    width: '100%',
-                                                    maxWidth: '100%',
-                                                    minWidth: 0,
-                                                    overflowWrap: 'anywhere',
-                                                    wordBreak: 'break-word',
-                                                }}
-                                            />
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                                                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                                                    {unitDetailDescription.length}/{UNIT_DESCRIPTION_MAX_LENGTH}
+
+                                            {/* The questions asked at set-up, still answerable here. */}
+                                            <div className={`ud-q${unitDetailHasInpatientBeds ? ' is-on' : ''}`}>
+                                                <span className="ud-q__icon" aria-hidden><span className="material-icons-round">bed</span></span>
+                                                <div className="ud-q__text">
+                                                    <div className="ud-q__label" id="unit-detail-inpatient-q">Does it have inpatient beds?</div>
+                                                    <div className="ud-q__desc">
+                                                        {unitDetailHasInpatientBeds
+                                                            ? 'Its rooms and beds are kept in Bed management.'
+                                                            : 'It stays out of Bed management. Staffing and join requests still work.'}
+                                                    </div>
+                                                </div>
+                                                <YesNo
+                                                    value={unitDetailHasInpatientBeds}
+                                                    onChange={setUnitDetailHasInpatientBeds}
+                                                    disabled={unitDetailBusy}
+                                                    labelledBy="unit-detail-inpatient-q"
+                                                />
+                                            </div>
+
+                                            {editUnit.workstation_type !== 'other' && (
+                                                <div className={`ud-q${unitDetailSeparateRosters ? ' is-on' : ''}`}>
+                                                    <span className="ud-q__icon" aria-hidden><span className="material-icons-round">calendar_month</span></span>
+                                                    <div className="ud-q__text">
+                                                        <div className="ud-q__label" id="unit-detail-rosters-q">Do the rooms here need separate rosters?</div>
+                                                        <div className="ud-q__desc">
+                                                            {unitDetailSeparateRosters
+                                                                ? 'Each room below has its own roster. Staff pick one when they sign up.'
+                                                                : `One roster covers the whole ${unitDetailHasInpatientBeds ? 'unit' : 'workstation'}.`}
+                                                        </div>
+                                                    </div>
+                                                    <YesNo
+                                                        value={unitDetailSeparateRosters}
+                                                        onChange={next => {
+                                                            setUnitDetailSeparateRosters(next);
+                                                            // Yes needs rooms to name: start with enough blank ones.
+                                                            if (next) {
+                                                                setUnitDetailRooms(prev => {
+                                                                    const missing = MIN_SEPARATE_ROSTER_ROOMS - prev.filter(room => !room.remove).length;
+                                                                    return missing > 0
+                                                                        ? [...prev, ...Array.from({ length: missing }, () => ({ id: '', name: '', original: '', beds: 0 }))]
+                                                                        : prev;
+                                                                });
+                                                            }
+                                                        }}
+                                                        disabled={unitDetailBusy}
+                                                        labelledBy="unit-detail-rosters-q"
+                                                    />
+                                                    {unitDetailSeparateRosters && (
+                                                        <div className="ud-q__more">
+                                                            {unitRoomsLong && (
+                                                                <div className="ud-rooms-bar">
+                                                                    <label className="ud-room-find">
+                                                                        <span className="material-icons-round" aria-hidden>search</span>
+                                                                        <input
+                                                                            className="input"
+                                                                            type="search"
+                                                                            placeholder="Find a room"
+                                                                            aria-label="Find a room"
+                                                                            value={unitRoomFilter}
+                                                                            onChange={e => setUnitRoomFilter(e.target.value)}
+                                                                        />
+                                                                    </label>
+                                                                    {unitRoomQuery ? (
+                                                                        <span className="ud-rooms-bar__count" role="status">
+                                                                            {unitRoomsVisible.length} of {unitDetailRooms.length}
+                                                                        </span>
+                                                                    ) : (
+                                                                        <button
+                                                                            type="button"
+                                                                            className="ro-link ud-rooms-bar__toggle"
+                                                                            aria-expanded={unitRoomsShowAll}
+                                                                            onClick={() => setUnitRoomsShowAll(v => !v)}
+                                                                        >
+                                                                            {unitRoomsShowAll ? 'Show fewer' : `Show all ${unitDetailRooms.length}`}
+                                                                            <span className="material-icons-round" aria-hidden>{unitRoomsShowAll ? 'expand_less' : 'expand_more'}</span>
+                                                                        </button>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                            {unitRoomQuery && unitRoomsVisible.length === 0 && (
+                                                                <p className="ud-rooms-none">No room matches “{unitRoomFilter.trim()}”.</p>
+                                                            )}
+                                                            <div className={`ud-rooms${unitRoomsLong && !unitRoomsFolded ? ' is-scroll' : ''}`}>
+                                                                {unitRoomsVisible.map(({ room, index }) => {
+                                                                    const state = unitRoomState(room);
+                                                                    return (
+                                                                        <div className={`ud-room${state ? ` is-${state}` : ''}`} key={room.id || `new-${index}`}>
+                                                                            <span className="ud-room__num" aria-hidden>{index + 1}</span>
+                                                                            <input
+                                                                                className="input"
+                                                                                placeholder="Name or number"
+                                                                                value={room.name}
+                                                                                aria-label={`Room ${index + 1} name or number`}
+                                                                                data-ud-room={index}
+                                                                                maxLength={DEPARTMENT_NAME_MAX_LENGTH}
+                                                                                disabled={unitDetailBusy || !!room.remove}
+                                                                                onChange={e => {
+                                                                                    const next = e.target.value;
+                                                                                    setUnitDetailRooms(prev => prev.map((item, i) => (i === index ? { ...item, name: next } : item)));
+                                                                                }}
+                                                                                onKeyDown={e => {
+                                                                                    if (e.key === 'Enter' && room.name.trim()) {
+                                                                                        e.preventDefault();
+                                                                                        addUnitDetailRoom();
+                                                                                    }
+                                                                                }}
+                                                                            />
+                                                                            {room.beds > 0 ? (
+                                                                                <span
+                                                                                    className="ud-room__lock material-icons-round"
+                                                                                    role="img"
+                                                                                    title={`Has ${room.beds} ${room.beds === 1 ? 'bed' : 'beds'}. Remove it in Bed management.`}
+                                                                                    aria-label={`Has ${room.beds} ${room.beds === 1 ? 'bed' : 'beds'}, so it can't be removed here`}
+                                                                                >
+                                                                                    bed
+                                                                                </span>
+                                                                            ) : (
+                                                                                <button
+                                                                                    type="button"
+                                                                                    className="ud-room__remove"
+                                                                                    aria-label={room.remove ? `Keep room ${room.original}` : `Remove room ${room.name || index + 1}`}
+                                                                                    title={room.remove ? 'Keep this room' : room.id ? 'Remove when you save' : 'Remove'}
+                                                                                    disabled={unitDetailBusy}
+                                                                                    onClick={() => setUnitDetailRooms(prev => (
+                                                                                        room.id
+                                                                                            ? prev.map((item, i) => (i === index ? { ...item, remove: !item.remove } : item))
+                                                                                            : prev.filter((_, i) => i !== index)
+                                                                                    ))}
+                                                                                >
+                                                                                    <span className="material-icons-round" aria-hidden>{room.remove ? 'undo' : 'close'}</span>
+                                                                                </button>
+                                                                            )}
+                                                                        </div>
+                                                                    );
+                                                                })}
+                                                                {unitRoomsFolded && unitRoomsHidden > 0 && (
+                                                                    <button type="button" className="ud-more-rooms" onClick={() => setUnitRoomsShowAll(true)}>
+                                                                        +{unitRoomsHidden} more
+                                                                        <span className="material-icons-round" aria-hidden>expand_more</span>
+                                                                    </button>
+                                                                )}
+                                                                {!unitRoomsLong && (
+                                                                    <button
+                                                                        type="button"
+                                                                        className="ud-add-room"
+                                                                        disabled={unitDetailBusy}
+                                                                        onClick={addUnitDetailRoom}
+                                                                    >
+                                                                        <span className="material-icons-round" aria-hidden>add</span>
+                                                                        Add room
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                            {/* A long list scrolls, so its Add room stays outside the scrolling part. */}
+                                                            {unitRoomsLong && (
+                                                                <div className="ud-rooms ud-rooms--after">
+                                                                    <button
+                                                                        type="button"
+                                                                        className="ud-add-room"
+                                                                        disabled={unitDetailBusy}
+                                                                        onClick={addUnitDetailRoom}
+                                                                    >
+                                                                        <span className="material-icons-round" aria-hidden>add</span>
+                                                                        Add room
+                                                                    </button>
+                                                                </div>
+                                                            )}
+                                                            {(unitRoomsShort || unitRoomsAdded > 0 || unitRoomsRenamed > 0 || unitRoomsRemoved > 0) && (
+                                                                <p className="ud-rooms-note" role="status">
+                                                                    {unitRoomsAdded > 0 && <span><i className="ud-key ud-key--new" />{unitRoomsAdded} new</span>}
+                                                                    {unitRoomsRenamed > 0 && <span><i className="ud-key ud-key--renamed" />{unitRoomsRenamed} renamed</span>}
+                                                                    {unitRoomsRemoved > 0 && (
+                                                                        <span>
+                                                                            <i className="ud-key ud-key--removed" />
+                                                                            {unitRoomsRemoved} to remove, with {unitRoomsRemoved === 1 ? 'its roster' : 'their rosters'}
+                                                                        </span>
+                                                                    )}
+                                                                    {unitRoomsShort && (
+                                                                        <span className="ud-rooms-note__short">
+                                                                            Name at least {MIN_SEPARATE_ROSTER_ROOMS} rooms, or choose No.
+                                                                        </span>
+                                                                    )}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+
+                                            <footer className="ud-foot">
+                                                <span className={`ud-foot__hint${unitDetailsDirty ? ' is-dirty' : ''}`} role="status">
+                                                    {unitDetailsDirty ? <><i className="ud-dot" aria-hidden />Unsaved changes</> : 'No changes to save'}
                                                 </span>
+                                                {unitDetailsDirty && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-secondary btn-sm"
+                                                        onClick={() => applyUnitDetail(editUnit)}
+                                                        disabled={unitDetailBusy}
+                                                    >
+                                                        Discard
+                                                    </button>
+                                                )}
                                                 <button
                                                     type="button"
                                                     className="btn btn-primary btn-sm"
                                                     onClick={updateUnitDetails}
-                                                    disabled={!unitDetailsDirty || savingUnitDetails || unitDetailLoading}
+                                                    disabled={!unitDetailsDirty || unitDetailBusy}
                                                 >
                                                     {savingUnitDetails ? 'Saving…' : 'Save details'}
                                                 </button>
-                                            </div>
-                                        </div>
+                                            </footer>
+                                        </section>
                                         <UnitBedsPanel unit={editUnit} />
                                         </div>
                                         <WorkstationPeople

@@ -556,3 +556,543 @@
   font-style: normal;
   color: var(--critical, #b42318);
 }
+
+
+/* Edit unit/workstation: the Details panel. It is an sd-panel like People and Beds beside it,
+   and the set-up questions (beds, separate rosters, rooms) are rows of the panel itself. */
+.ud {
+  container-type: inline-size;
+  container-name: ud;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 10px 28px -18px rgba(16, 24, 40, 0.18);
+  transition: opacity 0.15s;
+}
+
+.ud.is-loading {
+  opacity: 0.88;
+}
+
+/* Fields */
+.ud-fields {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+  padding: 18px 18px 20px;
+}
+
+.ud-field {
+  grid-column: span 3;
+  min-width: 0;
+}
+
+.ud-field--name {
+  grid-column: span 4;
+}
+
+.ud-field--code {
+  grid-column: span 2;
+}
+
+.ud-field--wide {
+  grid-column: 1 / -1;
+}
+
+.ud-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.ud-label small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ud-optional {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.ud-fields .input {
+  height: 40px;
+  box-sizing: border-box;
+  font-size: 13px;
+}
+
+.ud-fields textarea.input {
+  height: auto;
+  min-height: 64px;
+  resize: vertical;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* A set-up question: what it is, what the answer means, Yes or No. */
+.ud-q {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+  padding: 14px 18px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ud-q__icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  background: var(--surface-3);
+  transition: background 0.15s, color 0.15s;
+}
+
+.ud-q__icon .material-icons-round {
+  font-size: 18px;
+}
+
+.ud-q.is-on .ud-q__icon {
+  color: var(--helix-primary);
+  background: #e9eff6;
+}
+
+.ud-q__text {
+  min-width: 0;
+}
+
+.ud-q__label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ud-q__desc {
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.ud-q .settings-pill-group {
+  padding: 2px;
+}
+
+.ud-q .settings-pill {
+  min-width: 46px;
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
+.ud-q .settings-pill:focus-visible,
+.ud-room__remove:focus-visible,
+.ud-add-room:focus-visible {
+  outline: 2px solid var(--helix-primary);
+  outline-offset: 1px;
+}
+
+/* What a Yes brings with it (the rooms), lined up under the question's text. */
+.ud-q__more {
+  grid-column: 2 / -1;
+  min-width: 0;
+  margin-top: 12px;
+}
+
+/* Rooms */
+.ud-rooms {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 8px;
+}
+
+.ud-room {
+  position: relative;
+  min-width: 0;
+}
+
+.ud-room .input {
+  width: 100%;
+  height: 38px;
+  box-sizing: border-box;
+  padding-left: 40px;
+  padding-right: 36px;
+  font-size: 13px;
+}
+
+.ud-room__num {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: var(--surface-3);
+  pointer-events: none;
+  transition: background 0.15s, color 0.15s;
+}
+
+/* The number's colour says what a save will do to the room. */
+.ud-room.is-new .ud-room__num {
+  color: var(--success);
+  background: var(--success-bg);
+}
+
+.ud-room.is-renamed .ud-room__num {
+  color: var(--warning);
+  background: var(--warning-bg);
+}
+
+.ud-room.is-removed .ud-room__num {
+  color: var(--critical);
+  background: var(--critical-bg);
+}
+
+.ud-room.is-removed .input {
+  text-decoration: line-through;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-style: dashed;
+}
+
+.ud-room__remove,
+.ud-room__lock {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--text-muted);
+}
+
+.ud-room__remove {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.ud-room__remove .material-icons-round,
+.ud-room__lock {
+  font-size: 16px;
+}
+
+.ud-room__lock {
+  color: var(--text-disabled);
+  cursor: help;
+}
+
+.ud-room__remove:hover:not(:disabled) {
+  background: var(--critical-bg);
+  color: var(--critical);
+}
+
+.ud-room.is-removed .ud-room__remove {
+  color: var(--helix-primary);
+}
+
+.ud-room.is-removed .ud-room__remove:hover:not(:disabled) {
+  background: #e9eff6;
+  color: var(--helix-primary);
+}
+
+.ud-room__remove:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ud-add-room {
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--helix-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.ud-add-room .material-icons-round {
+  font-size: 16px;
+}
+
+.ud-add-room:hover:not(:disabled) {
+  background: #f1f5fa;
+  border-color: var(--helix-primary);
+}
+
+.ud-add-room:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* A long list of rooms: a search and Show all above, a few rooms, then the rest behind "+N more". */
+.ud-rooms-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.ud-room-find {
+  position: relative;
+  flex: 0 1 220px;
+  min-width: 0;
+}
+
+.ud-room-find .material-icons-round {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 16px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.ud-room-find .input {
+  height: 34px;
+  box-sizing: border-box;
+  padding-left: 32px;
+  font-size: 12.5px;
+}
+
+/* Two classes, to win over .ro-link's own font and underline. */
+.ud-rooms-bar .ud-rooms-bar__toggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.ud-rooms-bar .ud-rooms-bar__toggle:hover {
+  text-decoration: underline;
+}
+
+.ud-rooms-bar__toggle .material-icons-round {
+  font-size: 15px;
+}
+
+.ud-rooms-bar__count {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Opened or searched: all the rooms, in a box that scrolls. The padding keeps focus rings whole. */
+.ud-rooms.is-scroll {
+  max-height: 292px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: -3px;
+  padding: 3px;
+}
+
+/* Nothing found: the "No room matches" line stands in for the list. */
+.ud-rooms.is-scroll:empty {
+  display: none;
+}
+
+.ud-rooms--after {
+  margin-top: 8px;
+}
+
+.ud-more-rooms {
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.ud-more-rooms .material-icons-round {
+  font-size: 16px;
+}
+
+.ud-more-rooms:hover {
+  background: #fff;
+  border-color: var(--helix-primary);
+  color: var(--helix-primary);
+}
+
+.ud-more-rooms:focus-visible,
+.ud-rooms-bar__toggle:focus-visible {
+  outline: 2px solid var(--helix-primary);
+  outline-offset: 1px;
+}
+
+.ud-rooms-none {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-default);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+/* What the room edits come to, in the same colours as the numbers. */
+.ud-rooms-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.ud-rooms-note > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ud-key {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.ud-key--new {
+  background: var(--success);
+}
+
+.ud-key--renamed {
+  background: var(--warning);
+}
+
+.ud-key--removed {
+  background: var(--critical);
+}
+
+.ud-rooms-note__short {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+/* Save bar */
+.ud-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, #fbfcfd, #f6f8fa);
+  border-radius: 0 0 12px 12px;
+}
+
+.ud-foot__hint {
+  margin-right: auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.ud-foot__hint.is-dirty {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-bg);
+}
+
+.ud-foot .btn {
+  flex-shrink: 0;
+}
+
+.ud-foot .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* By the panel's own width: it sits in a half column, or full width when the page is narrow. */
+@container ud (max-width: 440px) {
+  .ud-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ud-field,
+  .ud-field--name,
+  .ud-field--code {
+    grid-column: 1 / -1;
+  }
+
+  .ud-q {
+    grid-template-columns: 34px minmax(0, 1fr);
+    row-gap: 10px;
+  }
+
+  .ud-q .settings-pill-group {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .ud-q__more {
+    grid-column: 1 / -1;
+    margin-top: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ud,
+  .ud-q__icon,
+  .ud-room__num,
+  .ud-room__remove,
+  .ud-add-room,
+  .ud-more-rooms {
+    transition: none;
+  }
+}
