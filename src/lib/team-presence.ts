@@ -8,6 +8,8 @@ export type TeamPresenceMember = {
     role: string;
     when: string;
     status: 'online' | 'recent' | 'away';
+    /** Profile photo, when the record it was built from carries one. */
+    photo?: string;
 };
 
 function formatWhenLabel(dateLike: string, online: boolean): string {
@@ -93,6 +95,7 @@ function memberFromRecord(rec: Record<string, unknown>, onlineOverride?: boolean
         role,
         when: formatWhenLabel(whenRaw, online),
         status: presenceStatus(rec, online),
+        photo: String(rec.profile_photo_url || rec.photo_url || rec.avatar_url || '').trim() || undefined,
         _ts: activityTimestamp(rec, online),
     };
 }
