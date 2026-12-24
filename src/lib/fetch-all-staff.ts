@@ -80,14 +80,45 @@ function readStaffListTotal(raw: unknown): number | undefined {
 
 const MAX_STAFF_PAGES = 500;
 
+type StaffPayload = { ok: boolean; data: { items: unknown[]; total: number } | null };
+
+/** Loads that start within this long of each other share one run. */
+const SHARE_WINDOW_MS = 2000;
+const runningLoads = new Map<string, { at: number; result: Promise<StaffPayload> }>();
+
 /**
  * Fetches every staff page until the API reports no more rows.
  * Returns a normalized `{ items: [...] }` payload for parseStaffList-style consumers.
+ *
+ * A page mounts several components that each ask for the whole directory at the same moment.
+ * Those share one run of requests. A later call (after a save, say) starts its own, so it never
+ * gets a list that was requested before the change.
  */
 export async function fetchAllStaffPayload(
     init?: RequestInit,
     filters?: StaffListFilters,
 ): Promise<{ ok: boolean; data: unknown }> {
+    // A caller that can cancel keeps its own requests: sharing would let it cancel everyone's.
+    if (init?.signal) return loadAllStaff(init, filters);
+
+    const key = JSON.stringify([init || {}, filters?.unit_id || '', filters?.room || '']);
+    let entry = runningLoads.get(key);
+    if (!entry || Date.now() - entry.at > SHARE_WINDOW_MS) {
+        const started = { at: Date.now(), result: loadAllStaff(init, filters) };
+        entry = started;
+        runningLoads.set(key, started);
+        void started.result.finally(() => {
+            if (runningLoads.get(key) === started) runningLoads.delete(key);
+        });
+    }
+    const shared = await entry.result;
+    // Each caller gets its own list, so one can't change another's.
+    return shared.data
+        ? { ok: shared.ok, data: { items: [...shared.data.items], total: shared.data.total } }
+        : shared;
+}
+
+async function loadAllStaff(init?: RequestInit, filters?: StaffListFilters): Promise<StaffPayload> {
     const allRows: unknown[] = [];
     let pageId = 1;
     let reportedTotal: number | undefined;

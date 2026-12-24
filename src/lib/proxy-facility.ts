@@ -71,6 +71,19 @@ async function fetchFacilityIdFromAuthMe(token: string, apiBaseUrl: string): Pro
     return undefined;
 }
 
+/** One auth/me per token at a time: requests that arrive together share it. */
+const pendingFacilityId = new Map<string, Promise<string | undefined>>();
+
+function facilityIdFromAuthMe(token: string, apiBaseUrl: string): Promise<string | undefined> {
+    const running = pendingFacilityId.get(token);
+    if (running) return running;
+    const lookup = fetchFacilityIdFromAuthMe(token, apiBaseUrl).finally(() => {
+        pendingFacilityId.delete(token);
+    });
+    pendingFacilityId.set(token, lookup);
+    return lookup;
+}
+
 /**
  * Resolves facility_id for proxy → upstream calls.
  * Internal act-as: cookie/query wins.
@@ -93,22 +106,22 @@ export async function resolveFacilityId(req: NextRequest, apiBaseUrl: string): P
     }
 
     if (token) {
-        const fromMe = await fetchFacilityIdFromAuthMe(token, apiBaseUrl);
-        if (fromMe) {
-            setCachedFacilityId(token, fromMe);
-            if (fromRequest && fromRequest !== fromMe) {
+        // The facility behind a session token doesn't change, so a recent answer is used as it is.
+        // Asking auth/me on every call doubled the backend round trips of every proxied request.
+        const cached = getCachedFacilityId(token);
+        const fromSession = cached || await facilityIdFromAuthMe(token, apiBaseUrl);
+        if (fromSession) {
+            if (!cached) setCachedFacilityId(token, fromSession);
+            if (fromRequest && fromRequest !== fromSession) {
                 console.warn(
                     '[resolveFacilityId] Ignoring client facility_id',
                     fromRequest,
                     '— using session facility',
-                    fromMe,
+                    fromSession,
                 );
             }
-            return fromMe;
+            return fromSession;
         }
-
-        const cached = getCachedFacilityId(token);
-        if (cached) return cached;
     }
 
     return fromRequest;
