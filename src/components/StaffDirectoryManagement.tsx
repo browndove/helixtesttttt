@@ -40,6 +40,7 @@ import StaffSignupCard from '@/components/staff/StaffSignupCard';
 import { DetailRow, DetailSection, FormField, formatDob, StaffAvatar } from '@/components/staff/StaffDetailParts';
 import { parseStaffWorkstations, splitStaffWorkstations } from '@/lib/staff-workstations';
 import { fetchStaffRanks, rankIdForTitle, RANK_NOT_APPLICABLE, type StaffRankList } from '@/lib/staff-ranks';
+import { fetchStaffProfessions, professionOptions, type StaffProfessionList } from '@/lib/staff-professions';
 import RankPicker from '@/components/staff/RankPicker';
 import UnitMultiPicker from '@/components/staff/UnitMultiPicker';
 
@@ -1197,6 +1198,7 @@ export default function StaffDirectoryManagement() {
     const [editRankId, setEditRankId] = useState('');
     /** Official rank list; null until loaded, 'error' when it couldn't be loaded. */
     const [rankList, setRankList] = useState<StaffRankList | 'error' | null>(null);
+    const [professionList, setProfessionList] = useState<StaffProfessionList | 'error' | null>(null);
     const [editHighestQualification, setEditHighestQualification] = useState('');
     const [editDept, setEditDept] = useState('');
     const [editEmployeeId, setEditEmployeeId] = useState('');
@@ -2175,6 +2177,25 @@ export default function StaffDirectoryManagement() {
             .catch(() => { if (!canceled) setRankList('error'); });
         return () => { canceled = true; };
     }, [editingSelected, rankList]);
+
+    // Official profession (job title) list for the edit form, loaded the first time it opens.
+    useEffect(() => {
+        if (!editingSelected || (professionList !== null && professionList !== 'error')) return;
+        let canceled = false;
+        fetchStaffProfessions()
+            .then(list => { if (!canceled) setProfessionList(list); })
+            .catch(() => { if (!canceled) setProfessionList('error'); });
+        return () => { canceled = true; };
+    }, [editingSelected, professionList]);
+
+    // Job-title options: the backend profession catalog, falling back to the presets if it can't load.
+    const jobTitleOptions = useMemo(
+        () =>
+            professionList && professionList !== 'error' && professionList.titles.length
+                ? professionOptions(professionList)
+                : STAFF_JOB_TITLE_OPTIONS.map(t => ({ label: t, value: t })),
+        [professionList],
+    );
 
     const rankPickerValue = editRankId
         || (rankList && rankList !== 'error' ? rankIdForTitle(rankList.ranks, editAdditionalTitle) : '');
@@ -3919,7 +3940,7 @@ export default function StaffDirectoryManagement() {
                                                 />
                                             </FormField>
                                             <FormField label="Job title">
-                                                <CustomSelect value={editJobTitle} onChange={setEditJobTitle} options={STAFF_JOB_TITLE_OPTIONS.map(t => ({ label: t, value: t }))} placeholder="Choose" allowCustom customEntryTitle="Custom job title" customEntryHint="Not listed? Type here, then Enter." customPlaceholder="Type job title, then Enter" />
+                                                <CustomSelect value={editJobTitle} onChange={setEditJobTitle} options={jobTitleOptions} placeholder="Choose" searchable searchPlaceholder="Search job titles…" allowCustom customEntryTitle="Custom job title" customEntryHint="Not listed? Type to search, or type your own then Enter." customPlaceholder="Search or type a job title, then Enter" />
                                             </FormField>
                                             <FormField label="Qualification">
                                                 <CustomSelect value={editHighestQualification} onChange={setEditHighestQualification} options={QUALIFICATION_OPTIONS.map(q => ({ label: q, value: q }))} placeholder="Choose" allowCustom customEntryTitle="Custom qualification" customEntryHint="Not listed below? Type here, then Enter." customPlaceholder="e.g. MBChB, then Enter" />
